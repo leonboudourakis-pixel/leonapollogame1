@@ -202,6 +202,8 @@ body.touch input{-webkit-user-select:text;user-select:text}
 #touch .tb.fire.down{background:rgba(255,91,69,.45)}
 #touch .tb.sm{font-size:10px;letter-spacing:.06em}
 #touch .tb.top{bottom:auto;right:auto;top:calc(10px + var(--ti));left:calc(var(--l) + var(--li));border-radius:6px;width:40px;height:34px;font-size:15px;letter-spacing:0}
+#touch .tb.tr{bottom:auto;top:calc(10px + var(--ti));width:48px;height:34px;border-radius:6px}
+#touch .tb.fire.down{background:rgba(255,91,69,.45)}
 #touch .scopeonly{display:none!important}
 #touch.scoped .scopeonly{display:grid!important}
 #touch.scoped .noscope{display:none!important}
@@ -230,7 +232,7 @@ body.touch #slots span{font-size:9px;padding:2px 4px}
 body.touch #net{left:calc(150px + env(safe-area-inset-left,0px));top:calc(20px + env(safe-area-inset-top,0px))}
 body.touch #score{padding:5px 12px;gap:12px}
 body.touch #score .p b{font-size:22px}
-body.touch #feed{top:calc(10px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px))}
+body.touch #feed{top:calc(52px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px))}
 body.touch #feed div{font-size:10px;padding:3px 7px}
 body.touch #chat{bottom:auto;top:calc(130px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));width:min(330px,45vw)}
 body.touch #chatlog div{font-size:11px}
@@ -284,18 +286,18 @@ body.touch #scope .info{top:calc(50% + 34vmin)}
   <div class="tb top" data-act="pause" style="--l:12px" aria-label="Menu">☰</div>
   <div class="tb top" data-act="score" style="--l:58px" aria-label="Scores">≡</div>
   <div class="tb top" data-act="chat" style="--l:104px" aria-label="Chat">✎</div>
-  <div class="tb fire" data-act="fire" style="--s:80px;--r:22px;--b:92px">Fire</div>
-  <div class="tb" id="tAim" data-act="aim" style="--s:58px;--r:116px;--b:140px">Aim</div>
-  <div class="tb" data-act="jump" style="--s:54px;--r:18px;--b:16px">Jump</div>
-  <div class="tb" id="tCrouch" data-act="crouch" style="--s:50px;--r:84px;--b:18px">Crouch</div>
-  <div class="tb sm" data-act="reload" style="--s:46px;--r:118px;--b:80px">Reload</div>
-  <div class="tb sm" data-act="swap" style="--s:44px;--r:30px;--b:182px">Swap</div>
-  <div class="tb sm" id="tUse" data-act="use" style="--s:44px;--r:84px;--b:206px">Use</div>
-  <div class="tb sm noscope" data-act="frag" style="--s:40px;--r:150px;--b:16px">Frag</div>
-  <div class="tb sm noscope" data-act="flash" style="--s:40px;--r:196px;--b:16px">Flash</div>
-  <div class="tb sm noscope" data-act="ir" style="--s:40px;--r:242px;--b:16px">IR</div>
-  <div class="tb sm scopeonly" data-act="steady" style="--s:50px;--r:186px;--b:72px">Steady</div>
-  <div class="tb sm scopeonly" data-act="zoom" style="--s:44px;--r:190px;--b:136px">Zoom</div>
+  <div class="tb fire" data-act="fire" style="--s:74px;--r:14px;--b:92px">Fire</div>
+  <div class="tb" id="tAim" data-act="aim" style="--s:54px;--r:24px;--b:176px">Aim</div>
+  <div class="tb" data-act="jump" style="--s:52px;--r:14px;--b:16px">Jump</div>
+  <div class="tb sm" id="tCrouch" data-act="crouch" style="--s:48px;--r:76px;--b:14px">Crouch</div>
+  <div class="tb sm" data-act="reload" style="--s:44px;--r:134px;--b:12px">Reload</div>
+  <div class="tb sm" data-act="swap" style="--s:44px;--r:188px;--b:12px">Swap</div>
+  <div class="tb sm tr" id="tUse" data-act="use" style="--r:14px">Use</div>
+  <div class="tb sm tr noscope" data-act="frag" style="--r:176px">Frag</div>
+  <div class="tb sm tr noscope" data-act="flash" style="--r:122px">Flash</div>
+  <div class="tb sm tr noscope" data-act="ir" style="--r:68px">IR</div>
+  <div class="tb sm scopeonly" data-act="steady" style="--s:50px;--r:92px;--b:80px">Steady</div>
+  <div class="tb sm tr scopeonly" data-act="zoom" style="--r:68px">Zoom</div>
 </div>
 <div id="rotate">Turn your phone sideways<span>Tidebreak plays in landscape.</span></div>
 
@@ -372,7 +374,7 @@ body.touch #scope .info{top:calc(50% + 34vmin)}
     <p class="note" id="hostnote">Ammo crates in the warehouse and on the catwalk refill your magazines. Health recovers after five seconds out of fire.</p>
     <div class="keys touchonly">
       <kbd>Left thumb</kbd><span>Touch anywhere on the left to get a joystick · push it to the top edge to sprint</span>
-      <kbd>Right thumb</kbd><span>Drag anywhere to look · hold FIRE and drag to shoot while turning</span>
+      <kbd>Right thumb</kbd><span>Drag anywhere to look, even across the buttons: they only act on a clean tap · hold FIRE and drag to shoot while turning · auto-fire (on by default) shoots when your sights are on someone</span>
       <kbd>Aim</kbd><span>Tap to raise your sights, tap again to lower · your aim locks on a little</span>
       <kbd>Use</kbd><span>Grab the helicopter rope (lights up when you can) · climb ladders</span>
       <kbd>☰ ≡ ✎</kbd><span>Menu · scores · chat</span>

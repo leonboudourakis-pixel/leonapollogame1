@@ -38,7 +38,7 @@ const TOUCH_AUTO = matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|
 const CTL_PREF = (() => { const q = new URLSearchParams(location.search).get('touch'); return q === '1' ? 'touch' : q === '0' ? 'kbm' : store.get('controls', 'auto'); })();
 const TOUCH = CTL_PREF === 'touch' || (CTL_PREF === 'auto' && TOUCH_AUTO);
 const QKEY = TOUCH ? 'qualityT' : 'quality2';
-const settings = { name: store.get('name', ''), sens: store.get('sens', 1), quality: store.get(QKEY, TOUCH ? 'phone' : 'auto'), autoFire: !!store.get('autofire', false), gyro: !!store.get('gyro', false), fov: clamp(+store.get('fov', 75) || 75, 60, 100), vol: clamp(+store.get('vol', 0.9), 0, 1),
+const settings = { name: store.get('name', ''), sens: store.get('sens', 1), quality: store.get(QKEY, TOUCH ? 'phone' : 'auto'), autoFire: !!store.get('autofire', TOUCH), gyro: !!store.get('gyro', false), fov: clamp(+store.get('fov', 75) || 75, 60, 100), vol: clamp(+store.get('vol', 0.9), 0, 1),
   color: store.get('color', -1) | 0, camo: store.get('camo', 'std'), skin: store.get('skin', 'std'), primary: clamp(store.get('primary', 0) | 0, 0, 2) };
 if (!QUALITY[settings.quality]) settings.quality = TOUCH ? 'phone' : 'auto';
 const PALETTE = [0xffb547, 0x5fd0ff, 0xa6e35a, 0xff6fb5, 0xf2efe6, 0xff7a45, 0xb48cff, 0x2f7fe0]; // armband colours a player can pick
@@ -4855,7 +4855,7 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDow
 // ======================================================= TOUCH, GYRO, GAMEPAD AND AIM ASSIST
 // Phones: a floating joystick on the left, drag anywhere else to look, buttons on the right. FIRE also turns the view while held.
 const tEl = $('touch'), stickEl = $('stick'), knob = stickEl.firstElementChild;
-const touches = new Map(), STICK_R = 54, TOUCH_LOOK = 2.6;
+const touches = new Map(), STICK_R = 54, TOUCH_LOOK = 2.6, HOLD_ACTS = /^(fire|steady|score)$/;
 const assist = { slow: 1, snapT: 0, adsWas: false };
 function lookBy(dx, dy, k) {
   if (gameState !== 'play' || !P.alive) return;
@@ -4864,7 +4864,7 @@ function lookBy(dx, dy, k) {
   P.swayX = clamp(P.swayX - dx * 0.0003, -0.03, 0.03); P.swayY = clamp(P.swayY + dy * 0.0003, -0.03, 0.03);
 }
 function cycleWeapon() { const list = [0, 1, 2, 3].concat(P.hasLauncher ? [LAUNCHER] : []); const i = list.indexOf(P.weapon); setWeapon(list[(i + 1) % list.length]); }
-function useAction(on) { keys.KeyE = on; if (on && P.alive) { if (P.rope) releaseRope(); else grabRope(); } }
+function useAction(on) { if (on) { keys.KeyE = true; setTimeout(() => { keys.KeyE = false; }, 150); } if (on && P.alive) { if (P.rope) releaseRope(); else grabRope(); } }
 const PRESS = { // true on press, false on release
   fire: on => { ctl.fire = on; },
   aim: on => { if (on && P.alive) P.adsHeld = !P.adsHeld; },
@@ -4884,14 +4884,17 @@ const PRESS = { // true on press, false on release
 };
 function stickHome() { stickEl.classList.remove('on'); stickEl.style.left = stickEl.style.top = ''; knob.style.transform = ''; ctl.x = ctl.y = 0; ctl.sprint = false; }
 function releaseTouches() {
-  for (const s of touches.values()) if (s.kind === 'btn') { s.b.classList.remove('down'); if (s.act !== 'pause' && s.act !== 'chat') PRESS[s.act](false); }
+  for (const s of touches.values()) if (s.kind === 'btn') { s.b.classList.remove('down'); if (s.hold) PRESS[s.act](false); }
   touches.clear(); stickHome(); ctl.fire = false; ctl.steady = false;
 }
 tEl.addEventListener('touchstart', e => {
   e.preventDefault(); initAudio();
   for (const t of e.changedTouches) {
     const b = t.target.closest && t.target.closest('[data-act]'), x = t.clientX, y = t.clientY;
-    if (b) { touches.set(t.identifier, { kind: 'btn', act: b.dataset.act, b, x, y }); b.classList.add('down'); PRESS[b.dataset.act](true); continue; }
+    if (b) { // fire, steady and scores act at once; every other button acts only on a clean tap, so brushing it while turning does nothing
+      const act = b.dataset.act, hold = HOLD_ACTS.test(act);
+      touches.set(t.identifier, { kind: 'btn', act, b, x, y, x0: x, y0: y, t0: performance.now(), hold }); b.classList.add('down'); if (hold) PRESS[act](true); continue;
+    }
     if (x < innerWidth * 0.42 && ![...touches.values()].some(v => v.kind === 'stick')) {
       touches.set(t.identifier, { kind: 'stick', ox: x, oy: y }); stickEl.classList.add('on'); stickEl.style.left = x + 'px'; stickEl.style.top = y + 'px'; continue;
     }
@@ -4913,7 +4916,7 @@ tEl.addEventListener('touchmove', e => {
       stickEl.classList.toggle('sprint', ctl.sprint);
     } else {
       // any button except the menu ones turns into a look drag once the thumb slides off it, so a thumb never gets stuck on a button
-      if (s.kind === 'btn' && s.act !== 'fire' && !s.drag) { if (Math.hypot(x - s.x, y - s.y) < 12 || /pause|score|chat/.test(s.act)) continue; s.drag = true; s.b.classList.remove('down'); }
+      if (s.kind === 'btn' && s.act !== 'fire' && !s.drag) { if (Math.hypot(x - s.x0, y - s.y0) < 14 || /pause|score|chat/.test(s.act)) continue; s.drag = true; s.b.classList.remove('down'); s.x = x; s.y = y; continue; }
       lookBy(x - s.x, y - s.y, TOUCH_LOOK); s.x = x; s.y = y;
     }
   }
@@ -4923,7 +4926,11 @@ const touchEnd = e => {
   for (const t of e.changedTouches) {
     const s = touches.get(t.identifier); if (!s) continue; touches.delete(t.identifier);
     if (s.kind === 'stick') stickHome();
-    else if (s.kind === 'btn') { s.b.classList.remove('down'); PRESS[s.act](false); }
+    else if (s.kind === 'btn') {
+      s.b.classList.remove('down');
+      if (s.hold) PRESS[s.act](false);
+      else if (!s.drag && performance.now() - s.t0 < 600) { PRESS[s.act](true); PRESS[s.act](false); }
+    }
   }
 };
 tEl.addEventListener('touchend', touchEnd, { passive: false });
@@ -4968,7 +4975,7 @@ function pollPad(dt) {
   if (down(2)) PRESS.reload(true);
   if (down(3)) PRESS.swap(true);
   if (down(4)) PRESS.frag(true);
-  if (down(5)) useAction(true); if (up(5)) keys.KeyE = false;
+  if (down(5)) useAction(true);
   if (down(12)) PRESS.ir(true);
   if (down(13)) PRESS.flash(true);
   if (down(14)) PRESS.zoom(true);
