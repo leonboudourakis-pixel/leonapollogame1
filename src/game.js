@@ -4911,7 +4911,11 @@ tEl.addEventListener('touchmove', e => {
       ctl.sprint = m > 0.97 && ctl.y < -0.75; // push the stick to the top edge to sprint
       knob.style.transform = `translate(${dx / d * Math.min(d, STICK_R) || 0}px,${dy / d * Math.min(d, STICK_R) || 0}px)`;
       stickEl.classList.toggle('sprint', ctl.sprint);
-    } else if (s.kind === 'look' || s.act === 'fire') { lookBy(x - s.x, y - s.y, TOUCH_LOOK); s.x = x; s.y = y; }
+    } else {
+      // any button except the menu ones turns into a look drag once the thumb slides off it, so a thumb never gets stuck on a button
+      if (s.kind === 'btn' && s.act !== 'fire' && !s.drag) { if (Math.hypot(x - s.x, y - s.y) < 12 || /pause|score|chat/.test(s.act)) continue; s.drag = true; s.b.classList.remove('down'); }
+      lookBy(x - s.x, y - s.y, TOUCH_LOOK); s.x = x; s.y = y;
+    }
   }
 }, { passive: false });
 const touchEnd = e => {
