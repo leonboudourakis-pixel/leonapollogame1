@@ -27,11 +27,20 @@ const QUALITY = {
   auto: { maxPR: 1.25, budget: 3.7e6, samples: 4, shadow: 4096, bloom: true, refl: 512, adaptive: true },
   ultra: { maxPR: 2, budget: 9e6, samples: 4, shadow: 4096, bloom: true, refl: 1024 },
   high: { maxPR: 1.5, budget: 4.2e6, samples: 4, shadow: 4096, bloom: true, refl: 512 },
-  fast: { maxPR: 1, budget: 1.8e6, samples: 0, shadow: 2048, bloom: false, refl: 256 }
+  fast: { maxPR: 1, budget: 1.8e6, samples: 0, shadow: 2048, bloom: false, refl: 256 },
+  // phones and tablets: no multisampling or bloom, small reflection and shadow maps, a pixel budget that keeps the GPU cool, and adaptive resolution
+  phone: { maxPR: 2, budget: 0.8e6, samples: 0, shadow: 2048, bloom: false, refl: 128, adaptive: true }
 };
-const settings = { name: store.get('name', ''), sens: store.get('sens', 1), quality: store.get('quality2', 'auto'), fov: clamp(+store.get('fov', 75) || 75, 60, 100), vol: clamp(+store.get('vol', 0.9), 0, 1),
+// Phone or computer? A touch screen with no fine pointer (iPhone, iPad, Android) gets touch controls and the Phone graphics preset;
+// an iMac or MacBook gets keyboard and mouse. ?touch=1 or ?touch=0 in the address, or the Controls setting, overrides it.
+const TOUCH_CAPABLE = navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+const TOUCH_AUTO = matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && !matchMedia('(any-pointer: fine)').matches);
+const CTL_PREF = (() => { const q = new URLSearchParams(location.search).get('touch'); return q === '1' ? 'touch' : q === '0' ? 'kbm' : store.get('controls', 'auto'); })();
+const TOUCH = CTL_PREF === 'touch' || (CTL_PREF === 'auto' && TOUCH_AUTO);
+const QKEY = TOUCH ? 'qualityT' : 'quality2';
+const settings = { name: store.get('name', ''), sens: store.get('sens', 1), quality: store.get(QKEY, TOUCH ? 'phone' : 'auto'), autoFire: !!store.get('autofire', false), gyro: !!store.get('gyro', false), fov: clamp(+store.get('fov', 75) || 75, 60, 100), vol: clamp(+store.get('vol', 0.9), 0, 1),
   color: store.get('color', -1) | 0, camo: store.get('camo', 'std'), skin: store.get('skin', 'std'), primary: clamp(store.get('primary', 0) | 0, 0, 2) };
-if (!QUALITY[settings.quality]) settings.quality = 'auto';
+if (!QUALITY[settings.quality]) settings.quality = TOUCH ? 'phone' : 'auto';
 const PALETTE = [0xffb547, 0x5fd0ff, 0xa6e35a, 0xff6fb5, 0xf2efe6, 0xff7a45, 0xb48cff, 0x2f7fe0]; // armband colours a player can pick
 const PALETTE_CSS = ['#ffb547', '#5fd0ff', '#a6e35a', '#ff6fb5', '#f2efe6', '#ff7a45', '#b48cff', '#4f97f0'];
 const colorIdx = p => (Number.isInteger(p.color) && p.color >= 0 ? p.color : p.slot || 0) % PALETTE.length;
@@ -43,7 +52,7 @@ const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = TOUCH ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; // soft shadows cost 4x the samples; too much for a phone
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.2;
 const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -1752,6 +1761,16 @@ const P = {
   heat: 0, fovKick: 0, hasLauncher: false, slide: null, vault: null, frags: 2, flashes: 1, throwCD: 0, blind: 0, deaf: 0, aboardT: 0, killerId: 0, killInfo: ''
 };
 const keys = {};
+// touch and gamepad state: analog stick (x right, y back, -1..1), sprint and breath-hold, fire requests that feed mouseDown
+const ctl = { x: 0, y: 0, px: 0, py: 0, sprint: false, padSprint: false, steady: false, padSteady: false, fire: false, padFire: false, autoFire: false, wasWant: false, padT: -1e9 };
+function moveInput() {
+  let fx = 0, fz = 0;
+  if (keys.KeyW) fz -= 1; if (keys.KeyS) fz += 1; if (keys.KeyA) fx -= 1; if (keys.KeyD) fx += 1;
+  if (ctl.x || ctl.y) { fx = ctl.x; fz = ctl.y; } else if (ctl.px || ctl.py) { fx = ctl.px; fz = ctl.py; }
+  const len = Math.hypot(fx, fz); if (len > 1) { fx /= len; fz /= len; }
+  return [fx, fz];
+}
+const sprintHeld = () => keys.ShiftLeft || ctl.sprint || ctl.padSprint, steadyHeld = () => keys.ShiftLeft || ctl.steady || ctl.padSteady, fwdHeld = () => keys.KeyW || ctl.y < -0.5 || ctl.py < -0.5;
 let mouseDown = false, locked = false, wantLock = false, gameState = 'menu'; // menu | play
 const eye = () => new V3(P.pos.x, P.pos.y + 1.62 - 0.55 * P.crouch - (P.slide ? 0.22 : 0), P.pos.z);
 const aimPitch = () => P.pitch + P.recP.x + P.ssP, aimYaw = () => P.yaw + P.recY.x + P.ssY;
@@ -1908,10 +1927,8 @@ function updatePlayer(dt) {
   if (P.swim) { updateSwim(dt); return; }
   if (P.vault) { updateVault(dt); weaponTick(dt, false); return; }
   // input direction
-  let fx = 0, fz = 0;
-  if (keys.KeyW) fz -= 1; if (keys.KeyS) fz += 1; if (keys.KeyA) fx -= 1; if (keys.KeyD) fx += 1;
-  const len = Math.hypot(fx, fz); if (len) { fx /= len; fz /= len; }
-  const sprinting = keys.ShiftLeft && fz < 0 && !P.crouching && P.ads < 0.3 && P.reloadT <= 0;
+  const [fx, fz] = moveInput();
+  const sprinting = sprintHeld() && fz < -0.5 && !P.crouching && P.ads < 0.3 && P.reloadT <= 0;
   P.sprint = lerp(P.sprint, sprinting ? 1 : 0, Math.min(1, dt * 8));
   P.flinch = Math.max(0, P.flinch - dt);
   const speed = (P.crouching ? 2.3 : sprinting ? 6.8 : 4.4) * (P.adsHeld ? 0.6 : 1) * (1 - P.flinch * 0.6) * (w.heavy || 1);
@@ -2037,9 +2054,9 @@ function updateCamera(dt, t) {
   camera.position.x += HITS.y.x * 0.03; camera.position.y -= Math.abs(HITS.p.x) * 0.02;
   camera.rotation.set(aimPitch() + HITS.p.x * 0.035, aimYaw() + HITS.y.x * 0.035, Math.cos(P.bobPhase) * 0.004 * bob + VMS.rz.x * 0.04 + HITS.r.x * 0.05 + (P.rope ? Math.sin(t * 1.3) * 0.03 : 0) + (P.lean = lerp(P.lean || 0, P.slide ? 0.07 : 0, Math.min(1, dt * 10))));
   { // scoped sway: a slow wandering drift; hold Shift to hold your breath and steady it for a few seconds
-    const scoped = w.scope && P.ads > 0.6, holding = scoped && keys.ShiftLeft && P.breathOut <= 0 && P.breath < 4.5;
+    const scoped = w.scope && P.ads > 0.6, holding = scoped && steadyHeld() && P.breathOut <= 0 && P.breath < 4.5;
     if (holding) P.breath += dt; else { P.breath = Math.max(0, P.breath - dt * 1.5); }
-    if (scoped && keys.ShiftLeft && P.breath >= 4.5 && P.breathOut <= 0) { P.breathOut = 2.5; P.breath = 4.5; }
+    if (scoped && steadyHeld() && P.breath >= 4.5 && P.breathOut <= 0) { P.breathOut = 2.5; P.breath = 4.5; }
     P.breathOut = Math.max(0, P.breathOut - dt);
     const mv = Math.min(1, Math.hypot(P.vel.x, P.vel.z) / 3), amp = (scoped ? 1 : 0) * (holding ? 0.12 : P.breathOut > 0 ? 2.2 : 1) * (P.crouch > 0.5 ? 0.6 : 1) * (0.0028 + mv * 0.006);
     const tP = (Math.sin(t * 0.73) + Math.sin(t * 1.31 + 1.7) * 0.6) * amp, tY = (Math.sin(t * 0.52 + 0.4) + Math.sin(t * 1.07 + 2.3) * 0.5) * amp * 1.3;
@@ -2476,7 +2493,7 @@ let bannerTimer = 0;
 function showBanner(t, s, ms = 0) { $('bannerT').textContent = t; $('bannerS').textContent = s || ''; $('banner').hidden = false; clearTimeout(bannerTimer); if (ms) bannerTimer = setTimeout(hideBanner, ms); }
 function hideBanner() { $('banner').hidden = true; }
 let promptTimer = 0;
-function showPrompt(t) { const p = $('prompt'); p.textContent = t; p.hidden = false; clearTimeout(promptTimer); promptTimer = setTimeout(() => p.hidden = true, 1600); }
+function showPrompt(t) { if (TOUCH) t = t.replace(/Press E/g, 'Tap USE').replace(/press E/g, 'tap USE').replace(/\(E\)/g, '(USE)'); const p = $('prompt'); p.textContent = t; p.hidden = false; clearTimeout(promptTimer); promptTimer = setTimeout(() => p.hidden = true, 1600); }
 function feed(html) { const d = document.createElement('div'); d.innerHTML = html; $('feed').prepend(d); while ($('feed').children.length > 5) $('feed').lastChild.remove(); setTimeout(() => d.remove(), 5200); }
 let hitT = 0;
 function showHit(kind) { const h = $('hit'); h.classList.toggle('kill', kind === 'kill' || kind === 'head'); h.style.opacity = 1; hitT = kind === 'kill' ? 0.35 : 0.15; SFX.hitmarker(kind === 'head'); }
@@ -2570,7 +2587,7 @@ function updateHUD(dt) {
     const sx = clamp(VMS.x.x * 0.25 + P.recY.x * 6 + P.swayX * 40, -5, 5), sy = clamp(VMS.y.x * 0.25 - P.recP.x * 6 + VMS.z.x * 0.2 + P.swayY * 40, -5, 5);
     document.querySelector('#scope .ring').style.transform = `translate(${sx.toFixed(2)}vmin,${sy.toFixed(2)}vmin)`;
     $('scopeZoom').textContent = P.zoom2 ? '5.4×' : '13.5×';
-    $('scopeBreath').innerHTML = P.breathOut > 0 ? '<b>OUT OF BREATH</b>' : P.holdingBreath ? '<b>HOLDING BREATH</b>' : 'HOLD SHIFT TO STEADY · SCROLL TO ZOOM';
+    $('scopeBreath').innerHTML = P.breathOut > 0 ? '<b>OUT OF BREATH</b>' : P.holdingBreath ? '<b>HOLDING BREATH</b>' : (TOUCH ? 'HOLD STEADY · TAP ZOOM' : 'HOLD SHIFT TO STEADY · SCROLL TO ZOOM');
   }
   if (hitT > 0) { hitT -= dt; if (hitT <= 0) $('hit').style.opacity = 0; }
   dmgFlash = Math.max(0, dmgFlash - dt * 0.9);
@@ -2607,7 +2624,7 @@ function updateIR(dt) {
   if (key !== IR.shown) {
     IR.shown = key; const bar = $('irbar'); bar.firstElementChild.style.width = (IR.bat * 100).toFixed(0) + '%';
     bar.className = IR.on ? 'on' : IR.cool > 0 || IR.bat < 0.2 ? 'low' : '';
-    $('irlabel').textContent = IR.on ? 'Infrared on' : IR.cool > 0 ? 'Infrared cooling down' : IR.bat < 1 ? 'F · Infrared charging' : 'F · Infrared ready';
+    $('irlabel').textContent = IR.on ? 'Infrared on' : IR.cool > 0 ? 'Infrared cooling down' : IR.bat < 1 ? (TOUCH ? 'Infrared charging' : 'F · Infrared charging') : (TOUCH ? 'Infrared ready' : 'F · Infrared ready');
   }
 }
 
@@ -2851,7 +2868,7 @@ function updateBlind(dt) {
   if (masterGain) masterGain.gain.setTargetAtTime(settings.vol * lerp(1, 0.12, clamp(P.deaf / 1.4, 0, 1)), AC.currentTime, 0.08);
 }
 function updateNadesHUD() {
-  $('nades').innerHTML = `G Frag <b>${'●'.repeat(P.frags)}${'○'.repeat(Math.max(0, 2 - P.frags))}</b> · X Flash <b>${'●'.repeat(P.flashes)}${'○'.repeat(Math.max(0, 1 - P.flashes))}</b>`;
+  $('nades').innerHTML = `${TOUCH ? '' : 'G '}Frag <b>${'●'.repeat(P.frags)}${'○'.repeat(Math.max(0, 2 - P.frags))}</b> · ${TOUCH ? '' : 'X '}Flash <b>${'●'.repeat(P.flashes)}${'○'.repeat(Math.max(0, 1 - P.flashes))}</b>`;
 }
 // the sidearm's green laser: a faint beam off the frame and a dot where the muzzle points
 const laserDot = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 7, 0.9), fog: false })); laserDot.visible = false; scene.add(laserDot);
@@ -2916,7 +2933,7 @@ function trySlide() {
   P.slide = { t: 0, dx: P.vel.x / hs, dz: P.vel.z / hs }; P.crouching = true; SFX.slide(); return true;
 }
 function tryVault() { // Space while pushing into something waist to head high with room on top: climb onto or over it
-  if (P.vault || !P.onGround || !keys.KeyW || P.slide) return false;
+  if (P.vault || !P.onGround || !fwdHeld() || P.slide) return false;
   const f = new V3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), o = P.pos.clone(); o.y += 0.4;
   const hw = rayWorld(o, f, 1.0); if (!hw || hw.water || Math.abs(hw.n[1]) > 0.5) return false;
   const tx = P.pos.x + f.x * (hw.t + 0.5), tz = P.pos.z + f.z * (hw.t + 0.5), top = groundAt(tx, tz, 0.3, P.pos.y + 1.6 - STEP), h = top - P.pos.y;
@@ -4710,10 +4727,8 @@ function splash(x, z, k = 1) {
 }
 let strokeT = 0, ladderHintT = 0;
 function updateSwim(dt) {
-  let fx = 0, fz = 0;
-  if (keys.KeyW) fz -= 1; if (keys.KeyS) fz += 1; if (keys.KeyA) fx -= 1; if (keys.KeyD) fx += 1;
-  const len = Math.hypot(fx, fz); if (len) { fx /= len; fz /= len; }
-  const speed = keys.ShiftLeft ? 3.2 : 2.2, sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
+  const [fx, fz] = moveInput();
+  const speed = sprintHeld() ? 3.2 : 2.2, sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
   P.vel.x = lerp(P.vel.x, (fx * cy + fz * sy) * speed, Math.min(1, dt * 2.5)); P.vel.z = lerp(P.vel.z, (-fx * sy + fz * cy) * speed, Math.min(1, dt * 2.5));
   P.pos.x += P.vel.x * dt; P.pos.z += P.vel.z * dt;
   collideCircle(P.pos, 0.4, P.pos.y, P.pos.y + 1.8);
@@ -4728,7 +4743,7 @@ function updateSwim(dt) {
   for (const L of LADDERS) { const lx = L.x - L.nx * 0.5, lz = L.z - L.nz * 0.5; if (Math.hypot(P.pos.x - lx, P.pos.z - lz) < 1.3) near = L; }
   if (near) {
     const fwd = new V3(-sy, 0, -cy), into = fwd.x * near.nx + fwd.z * near.nz;
-    if (keys.KeyE || (keys.KeyW && into > 0.4)) { P.swim = false; P.ladder = { L: near, t: 0, x0: P.pos.x, z0: P.pos.z }; keys.KeyE = false; SFX.mech('pouch'); }
+    if (keys.KeyE || (fwdHeld() && into > 0.4)) { P.swim = false; P.ladder = { L: near, t: 0, x0: P.pos.x, z0: P.pos.z }; keys.KeyE = false; SFX.mech('pouch'); }
     else if (ladderHintT <= 0) { showPrompt('Ladder: swim into it or press E to climb out'); ladderHintT = 2; }
   }
   ladderHintT -= dt;
@@ -4837,7 +4852,173 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (chatOpen) return; keys[e.code] = false; if (e.code === 'Tab') hideBoard(); });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = false; P.adsHeld = false; });
-function requestLock() { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }
+// ======================================================= TOUCH, GYRO, GAMEPAD AND AIM ASSIST
+// Phones: a floating joystick on the left, drag anywhere else to look, buttons on the right. FIRE also turns the view while held.
+const tEl = $('touch'), stickEl = $('stick'), knob = stickEl.firstElementChild;
+const touches = new Map(), STICK_R = 54, TOUCH_LOOK = 2.6;
+const assist = { slow: 1, snapT: 0, adsWas: false };
+function lookBy(dx, dy, k) {
+  if (gameState !== 'play' || !P.alive) return;
+  const s = sens() * k * assist.slow;
+  P.yaw -= dx * s; P.pitch = clamp(P.pitch - dy * s, -1.5, 1.5);
+  P.swayX = clamp(P.swayX - dx * 0.0003, -0.03, 0.03); P.swayY = clamp(P.swayY + dy * 0.0003, -0.03, 0.03);
+}
+function cycleWeapon() { const list = [0, 1, 2, 3].concat(P.hasLauncher ? [LAUNCHER] : []); const i = list.indexOf(P.weapon); setWeapon(list[(i + 1) % list.length]); }
+function useAction(on) { keys.KeyE = on; if (on && P.alive) { if (P.rope) releaseRope(); else grabRope(); } }
+const PRESS = { // true on press, false on release
+  fire: on => { ctl.fire = on; },
+  aim: on => { if (on && P.alive) P.adsHeld = !P.adsHeld; },
+  jump: on => { if (on && P.alive) keys.Space = true; },
+  crouch: on => { if (on && P.alive && !P.rope && !P.vault && !trySlide()) P.crouching = !P.crouching; },
+  reload: on => { if (on && P.alive) startReload(); },
+  swap: on => { if (on && P.alive) cycleWeapon(); },
+  frag: on => { if (on && P.alive) throwNade('f'); },
+  flash: on => { if (on && P.alive) throwNade('s'); },
+  ir: on => { if (on && P.alive) toggleIR(); },
+  use: useAction,
+  steady: on => { ctl.steady = on; },
+  zoom: on => { if (on && WEAPONS[P.weapon].scope && P.ads > 0.5) { P.zoom2 = !P.zoom2; SFX.mech('boltup'); } },
+  score: on => { if (on) showBoard(); else hideBoard(); },
+  pause: on => { if (on) openMenu(); },
+  chat: on => { if (!on) { openChat(); $('chatinput').focus(); } } // on release, so iOS opens the keyboard
+};
+function stickHome() { stickEl.classList.remove('on'); stickEl.style.left = stickEl.style.top = ''; knob.style.transform = ''; ctl.x = ctl.y = 0; ctl.sprint = false; }
+function releaseTouches() {
+  for (const s of touches.values()) if (s.kind === 'btn') { s.b.classList.remove('down'); if (s.act !== 'pause' && s.act !== 'chat') PRESS[s.act](false); }
+  touches.clear(); stickHome(); ctl.fire = false; ctl.steady = false;
+}
+tEl.addEventListener('touchstart', e => {
+  e.preventDefault(); initAudio();
+  for (const t of e.changedTouches) {
+    const b = t.target.closest && t.target.closest('[data-act]'), x = t.clientX, y = t.clientY;
+    if (b) { touches.set(t.identifier, { kind: 'btn', act: b.dataset.act, b, x, y }); b.classList.add('down'); PRESS[b.dataset.act](true); continue; }
+    if (x < innerWidth * 0.42 && ![...touches.values()].some(v => v.kind === 'stick')) {
+      touches.set(t.identifier, { kind: 'stick', ox: x, oy: y }); stickEl.classList.add('on'); stickEl.style.left = x + 'px'; stickEl.style.top = y + 'px'; continue;
+    }
+    touches.set(t.identifier, { kind: 'look', x, y });
+  }
+}, { passive: false });
+tEl.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    const s = touches.get(t.identifier); if (!s) continue;
+    const x = t.clientX, y = t.clientY;
+    if (s.kind === 'stick') {
+      let dx = x - s.ox, dy = y - s.oy, d = Math.hypot(dx, dy);
+      const far = STICK_R * 1.5; if (d > far) { s.ox += dx * (1 - far / d); s.oy += dy * (1 - far / d); dx = x - s.ox; dy = y - s.oy; d = far; stickEl.style.left = s.ox + 'px'; stickEl.style.top = s.oy + 'px'; }
+      const k = Math.min(1, d / STICK_R), m = k < 0.12 ? 0 : (k - 0.12) / 0.88;
+      ctl.x = d ? dx / d * m : 0; ctl.y = d ? dy / d * m : 0;
+      ctl.sprint = m > 0.97 && ctl.y < -0.75; // push the stick to the top edge to sprint
+      knob.style.transform = `translate(${dx / d * Math.min(d, STICK_R) || 0}px,${dy / d * Math.min(d, STICK_R) || 0}px)`;
+      stickEl.classList.toggle('sprint', ctl.sprint);
+    } else if (s.kind === 'look' || s.act === 'fire') { lookBy(x - s.x, y - s.y, TOUCH_LOOK); s.x = x; s.y = y; }
+  }
+}, { passive: false });
+const touchEnd = e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    const s = touches.get(t.identifier); if (!s) continue; touches.delete(t.identifier);
+    if (s.kind === 'stick') stickHome();
+    else if (s.kind === 'btn') { s.b.classList.remove('down'); PRESS[s.act](false); }
+  }
+};
+tEl.addEventListener('touchend', touchEnd, { passive: false });
+tEl.addEventListener('touchcancel', touchEnd, { passive: false });
+document.addEventListener('gesturestart', e => { if (TOUCH) e.preventDefault(); });
+// tilt to aim (optional): the gyro turns the view like a camera; iOS asks permission once, on a tap
+function askMotion() {
+  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) return DeviceMotionEvent.requestPermission().then(r => r === 'granted', () => false); } catch (e) { }
+  return Promise.resolve(true);
+}
+addEventListener('devicemotion', e => {
+  if (!settings.gyro || !TOUCH || gameState !== 'play' || !P.alive) return;
+  const r = e.rotationRate; if (!r) return;
+  const ang = screen.orientation && screen.orientation.angle != null ? screen.orientation.angle : (window.orientation || 0);
+  const side = ang === 90 ? 1 : ang === 270 || ang === -90 ? -1 : 0; if (!side) return;
+  const dt = clamp(e.interval > 1 ? e.interval / 1000 : e.interval || 1 / 60, 0.004, 0.05), k = Math.PI / 180 * dt * (sens() / 0.0021);
+  P.yaw += side * (r.beta || 0) * k; P.pitch = clamp(P.pitch - side * (r.gamma || 0) * k, -1.5, 1.5);
+});
+// any Bluetooth or USB controller, on a phone or a Mac: standard layout
+let padPrev = [];
+function pollPad(dt) {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : []; let gp = null;
+  for (const p of pads) if (p && p.connected && p.mapping === 'standard') { gp = p; break; }
+  if (!gp) { if (padPrev.length) { padPrev = []; ctl.px = ctl.py = 0; ctl.padFire = ctl.padSprint = ctl.padSteady = false; } return; }
+  const B = i => !!gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.35);
+  const dz = v => Math.abs(v) < 0.16 ? 0 : (v - Math.sign(v) * 0.16) / 0.84;
+  const now = gp.buttons.map((_, i) => B(i)), down = i => now[i] && !padPrev[i], up = i => !now[i] && padPrev[i]; padPrev = now;
+  const lx = dz(gp.axes[0] || 0), ly = dz(gp.axes[1] || 0), rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+  if (lx || ly || rx || ry || now.some(v => v)) ctl.padT = performance.now();
+  if (gameState !== 'play') { if (down(9)) deployBtn.click(); return; }
+  ctl.px = lx; ctl.py = ly;
+  if (down(10)) ctl.padSprint = true; if (ly > -0.3) ctl.padSprint = false;
+  ctl.padSteady = now[10];
+  if (P.alive) {
+    const s = sens() / 0.0021 * assist.slow * dt * 3.3;
+    P.yaw -= rx * Math.abs(rx) * s; P.pitch = clamp(P.pitch - ry * Math.abs(ry) * s * 0.75, -1.5, 1.5);
+  }
+  ctl.padFire = now[7];
+  if (down(6)) P.adsHeld = true; if (up(6)) P.adsHeld = false;
+  if (down(0)) PRESS.jump(true);
+  if (down(1)) PRESS.crouch(true);
+  if (down(2)) PRESS.reload(true);
+  if (down(3)) PRESS.swap(true);
+  if (down(4)) PRESS.frag(true);
+  if (down(5)) useAction(true); if (up(5)) keys.KeyE = false;
+  if (down(12)) PRESS.ir(true);
+  if (down(13)) PRESS.flash(true);
+  if (down(14)) PRESS.zoom(true);
+  if (down(15) && P.alive) setWeapon(LAUNCHER);
+  if (down(8)) showBoard(); if (up(8)) hideBoard();
+  if (down(9)) openMenu();
+}
+// Aim assist for thumbs and sticks (never for the mouse): the view slows over an enemy, follows them a little while you fire or aim,
+// and snaps onto one near the crosshair when you raise your sights.
+const _aEu = new THREE.Euler(0, 0, 0, 'YXZ');
+function updateAssist(dt) {
+  assist.slow = 1; ctl.autoFire = false;
+  const pad = performance.now() - ctl.padT < 5000;
+  const w = WEAPONS[P.weapon];
+  if (!(TOUCH || pad) || !P.alive || gameState !== 'play' || P.swim || P.ladder || w.launch) { assist.adsWas = P.adsHeld; return; }
+  const o = eye(), dir = new V3(0, 0, -1).applyEuler(_aEu.set(aimPitch(), aimYaw(), 0, 'YXZ'));
+  const cone = 0.09 * camera.fov / 75, reach = Math.min(w.range || 150, 150);
+  let best = null, bestA = 1e9, bestC = null;
+  for (const r of remotes.values()) {
+    if (!r.alive || !r.op.g.visible || (r.team >= 0 && r.team === P.team)) continue;
+    const c = new V3(r.pos.x, r.pos.y + 1.22 - 0.42 * (r.crouch || 0), r.pos.z), d = c.clone().sub(o), dist = d.length();
+    if (dist < 0.8 || dist > reach) continue;
+    const a = Math.acos(clamp(d.dot(dir) / dist, -1, 1)) - Math.atan(0.3 / dist);
+    if (a < bestA && a < cone * 1.8 && !losBlocked(o, c)) { best = r; bestA = a; bestC = c; }
+  }
+  const adsIn = P.adsHeld && !assist.adsWas; assist.adsWas = P.adsHeld;
+  if (!best) { assist.snapT = 0; return; }
+  if (adsIn) assist.snapT = 0.24;
+  assist.snapT = Math.max(0, assist.snapT - dt);
+  const near = clamp(1 - Math.max(0, bestA) / cone, 0, 1);
+  assist.slow = 1 - 0.45 * near;
+  const d = bestC.clone().sub(o), ty = Math.atan2(-d.x, -d.z), tp = Math.atan2(d.y, Math.hypot(d.x, d.z));
+  const k = assist.snapT > 0 ? (w.scope ? 7 : 11) : (mouseDown || P.adsHeld) && bestA < cone ? 2.2 : 0;
+  if (k) { const f = Math.min(1, dt * k); P.yaw += angDiff(aimYaw(), ty) * f; P.pitch = clamp(P.pitch + (tp - aimPitch()) * f * 0.7, -1.5, 1.5); }
+  if (settings.autoFire && TOUCH && bestA < cone && P.sprint < 0.4 && (!w.scope || P.ads > 0.85)) { // shoots only when the crosshair is really on them
+    raycaster.set(o, dir); raycaster.far = w.range; const h = raycaster.intersectObjects(best.op.hit, false)[0];
+    if (h && !rayWorld(o, dir, h.distance - 0.05)) ctl.autoFire = true;
+  }
+}
+function updateControls(dt) { // runs every frame before the player moves
+  pollPad(dt);
+  if (gameState === 'play') updateAssist(dt);
+  const want = ctl.fire || ctl.padFire || ctl.autoFire;
+  if (want && gameState === 'play' && !chatOpen) mouseDown = true; else if (ctl.wasWant) mouseDown = false;
+  ctl.wasWant = want;
+  if (TOUCH && gameState === 'play') {
+    const w = WEAPONS[P.weapon];
+    tEl.classList.toggle('scoped', !!w.scope && P.ads > 0.5);
+    $('tAim').classList.toggle('on', P.adsHeld);
+    $('tCrouch').classList.toggle('on', P.crouching);
+    $('tUse').classList.toggle('on', !!P.rope || ROPE_HELIS.some(h => h.active && h.canGrab));
+  }
+}
+function requestLock() { if (TOUCH) return; try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }
 document.addEventListener('pointerlockchange', () => {
   const was = locked; locked = document.pointerLockElement === canvas;
   if (was && !locked && gameState === 'play') openMenu(true);
@@ -4854,13 +5035,27 @@ $('vol').value = settings.vol;
 $('vol').addEventListener('input', e => { settings.vol = +e.target.value; store.set('vol', settings.vol); if (masterGain) masterGain.gain.value = settings.vol; });
 $('sens').value = settings.sens;
 $('sens').addEventListener('input', e => { settings.sens = +e.target.value; store.set('sens', settings.sens); });
+document.body.classList.toggle('touch', TOUCH);
+{ // phone options: auto-fire, tilt to aim, and which controls to use
+  const segSet = (id, v) => document.querySelectorAll('#' + id + ' button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(v)));
+  segSet('optauto', +settings.autoFire); segSet('optgyro', +settings.gyro); segSet('optctl', CTL_PREF);
+  $('optauto').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; settings.autoFire = b.dataset.v === '1'; store.set('autofire', settings.autoFire); segSet('optauto', +settings.autoFire); });
+  $('optgyro').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; settings.gyro = b.dataset.v === '1';
+    const done = () => { store.set('gyro', settings.gyro); segSet('optgyro', +settings.gyro); };
+    if (settings.gyro) askMotion().then(ok => { if (!ok) { settings.gyro = false; setStatus('Motion access was refused. Allow it in Safari settings to tilt to aim.', 'warn'); } done(); }); else done();
+  });
+  $('optctl').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.dataset.v === CTL_PREF) return; store.set('controls', b.dataset.v); history.replaceState(null, '', location.pathname + location.hash); location.reload(); });
+  $('ctlrow').hidden = !(TOUCH_CAPABLE || TOUCH); $('ctlnow').textContent = TOUCH ? 'touch screen' : 'keyboard and mouse';
+}
 const qButtons = [...document.querySelectorAll('#quality button')];
 const syncQ = () => qButtons.forEach(b => b.setAttribute('aria-pressed', b.dataset.q === settings.quality));
-qButtons.forEach(b => b.addEventListener('click', () => { settings.quality = b.dataset.q; store.set('quality2', settings.quality); dynScale = 1; syncQ(); setupPost(); }));
+qButtons.forEach(b => b.addEventListener('click', () => { settings.quality = b.dataset.q; store.set(QKEY, settings.quality); dynScale = 1; syncQ(); setupPost(); }));
 syncQ();
 let joined = false;
 deployBtn.addEventListener('click', async () => {
   initAudio();
+  if (TOUCH && settings.gyro) askMotion().then(ok => { if (!ok) settings.gyro = false; });
   if (!joined) {
     deployBtn.disabled = true; deployBtn.textContent = 'Connecting…';
     const ok = await connect();
@@ -4874,10 +5069,11 @@ deployBtn.addEventListener('click', async () => {
 });
 function closeMenu() {
   gameState = 'play'; menu.hidden = true; $('hud').hidden = false; wantLock = true; requestLock();
+  document.body.classList.add('playing'); tEl.hidden = !TOUCH;
   viewmodels.forEach((v, k) => v.root.visible = P.alive && k === P.weapon);
   deployBtn.textContent = 'Resume';
 }
-function openMenu() { closeChat(false); gameState = 'menu'; menu.hidden = false; mouseDown = false; P.adsHeld = false; for (const k in keys) keys[k] = false; }
+function openMenu() { closeChat(false); gameState = 'menu'; menu.hidden = false; mouseDown = false; P.adsHeld = false; for (const k in keys) keys[k] = false; releaseTouches(); tEl.hidden = true; document.body.classList.remove('playing'); }
 
 // ======================================================= LOOP
 const clock = new THREE.Clock();
@@ -4902,6 +5098,7 @@ function frame() {
   skyUniforms.uTime.value = elapsed;
   if (water) water.material.uniforms.time.value = elapsed * 0.27;
   updateDay(dt);
+  updateControls(dt);
   if (gameState === 'play' || deployed) {
     if (gameState === 'play') updatePlayer(dt);
     if (gameState === 'play' && !window.__freeCam) updateCamera(dt, elapsed);
