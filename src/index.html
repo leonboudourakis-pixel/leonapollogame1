@@ -119,6 +119,9 @@ input[type=range]{accent-color:var(--amber);width:200px}
 #banner{position:absolute;left:50%;top:30%;transform:translateX(-50%);text-align:center;display:grid;gap:6px}
 #banner b{font:800 44px/1 var(--display);text-transform:uppercase;letter-spacing:.04em}
 #banner span{color:var(--dim);font-size:13px}
+#shield{position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#9fe0ff;text-shadow:0 0 6px rgba(80,180,255,.6);pointer-events:none}
+#tip{position:absolute;left:50%;top:23%;transform:translate(-50%,-6px);max-width:min(560px,86vw);text-align:center;font-size:14px;line-height:1.4;background:var(--panel);padding:8px 14px;border-radius:6px;opacity:0;transition:opacity .35s,transform .35s;pointer-events:none}
+#tip.on{opacity:1;transform:translate(-50%,0)}
 #prompt{position:absolute;left:50%;top:62%;transform:translateX(-50%);font-size:12px;letter-spacing:.1em;text-transform:uppercase;background:var(--panel);padding:6px 12px}
 #hitflash{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(120,0,0,0) 35%,rgba(150,10,10,.55) 75%,rgba(90,0,0,.9) 100%)}
 #dmg{position:absolute;left:50%;top:50%}
@@ -239,6 +242,7 @@ body.touch #chatlog div{font-size:11px}
 body.touch #banner b{font-size:30px}
 body.touch #prompt{top:auto;bottom:calc(74px + env(safe-area-inset-bottom,0px));font-size:10px}
 body.touch #threat{top:13%;font-size:12px;padding:6px 12px}
+body.touch #tip{font-size:13px;padding:6px 12px}
 body.touch #scope .info{top:calc(50% + 34vmin)}
 @media (max-height:500px){
   body.touch .dossier{padding-block:18px;gap:14px}
@@ -274,6 +278,8 @@ body.touch #scope .info{top:calc(50% + 34vmin)}
   <div id="feed"></div>
   <div id="banner" hidden><b id="bannerT"></b><span id="bannerS"></span></div>
   <div id="prompt" hidden></div>
+  <div id="shield" hidden>Spawn protection</div>
+  <div id="tip" aria-live="polite"></div>
   <div class="corner" id="vitals"><span class="label">Health</span><div id="hpnum">200</div><div id="hpbar"><b style="width:100%"></b></div>
     <div id="tools"><span class="label" id="irlabel">F · Infrared</span><div id="irbar"><b style="width:100%"></b></div><div id="nades"></div></div></div>
   <div class="corner" id="arms"><div id="slots"></div><div id="ammo">30<small> / 120</small></div><div id="wname">Carbine</div></div>
@@ -321,6 +327,9 @@ body.touch #scope .info{top:calc(50% + 34vmin)}
     <div class="row touchonly">
       <div class="field"><span class="label">Auto-fire</span><div class="seg" id="optauto"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></div></div>
       <div class="field"><span class="label">Tilt to aim (gyro)</span><div class="seg" id="optgyro"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></div></div>
+    </div>
+    <div class="row">
+      <div class="field"><span class="label">Control tips during play</span><div class="seg" id="opttips"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></div></div>
     </div>
     <div class="row" id="ctlrow" hidden>
       <div class="field"><span class="label">Controls · <span id="ctlnow"></span></span><div class="seg" id="optctl"><button type="button" data-v="auto">Auto</button><button type="button" data-v="touch">Touch</button><button type="button" data-v="kbm">Keyboard &amp; mouse</button></div></div>

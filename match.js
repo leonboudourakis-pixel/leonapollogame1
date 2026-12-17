@@ -19,6 +19,8 @@ const DROP_LIFE = 150000; // ms a supply crate stays before it is withdrawn
 const COLORS = 8;         // armband colours a player can pick (see PALETTE in game.js)
 const CAMOS = ['std', 'lizard', 'woodland', 'arid', 'black', 'aegean'];
 const RESPAWN_MS = 3600;  // long enough for the kill cam
+const SHIELD_MS = 3000;   // spawn protection: no damage from others for 3 s after spawning, or until you fire
+const GHOST_MS = 10 * 60000; // a player who drops and rejoins with the same name within 10 minutes keeps their score
 const newStats = () => ({ shots: 0, hits: 0, heads: 0, dmg: 0, long: 0, snipe: 0 });
 
 const rand = (a, b) => a + (b - a) * Math.random();
@@ -36,7 +38,7 @@ class Match {
     this.owner = 0; this.rope = null; this.ropeN = 0; this.nextRope = Date.now() + rand(45, 70) * 1000;
     this.drop = null; this.dropN = 0; this.nextDrop = Date.now() + rand(60, 95) * 1000;
     this.names = BOT_NAMES.slice().sort(() => Math.random() - 0.5);
-    this.gen = 0;
+    this.gen = 0; this.ghosts = new Map();
     this.iv = setInterval(() => this.tick(), 200);
   }
   get target() { return this.cfg.mode === 'team' ? this.killTarget * 2 : this.killTarget; }
@@ -91,17 +93,27 @@ class Match {
   }
   // prof: the hello message. prof.lobby = wait in the lobby (chat, pick a colour) and spawn on 'ready'.
   join(name, send, isHost, cfg, prof) {
+    if (prof && prof.re) { // rejoining after a dropped link: drop the old, stale entry first so the score carries over
+      const o = this.players.get(prof.re);
+      if (o && !o.bot && o.name.toLowerCase() === clean(name).toLowerCase()) this.leave(o.id);
+    }
     if (this.humans().length >= this.maxHumans) return null;
     const used = new Set(this.humans().map(p => p.slot)); let slot = 0; while (used.has(slot)) slot++;
     const p = { id: this.nextId++, send, name: clean(name), slot, kills: 0, deaths: 0, hp: MAX_HP, alive: false, pos: null, lastHurt: 0, bot: false, team: -1, look: slot, host: !!isHost, color: slot % COLORS, camo: 'std', ready: !(prof && prof.lobby), st: newStats(), chatT: [] };
     this.profile(p, prof);
-    if (this.humans().length === 0) { this.over = false; this.teamKills = [0, 0]; }
+    if (this.humans().length === 0 && !this.ghosts.size) { this.over = false; this.teamKills = [0, 0]; }
+    const g = this.ghosts.get(p.name.toLowerCase());
+    if (g && g.gen === this.gen && Date.now() - g.t < GHOST_MS) { // back after a dropped link: same score, same team
+      p.kills = g.kills; p.deaths = g.deaths; p.st = g.st; if (this.cfg.mode === 'team') p.team = g.team; p.back = true;
+      if (!(prof && prof.color != null)) p.color = g.color;
+    }
+    this.ghosts.delete(p.name.toLowerCase());
     if (isHost && cfg) this.setCfg(cfg);
     this.players.set(p.id, p);
     const fresh = this.sync();
     send({ t: 'welcome', you: p.id, host: p.host, target: this.target, cfg: this.cfg, owner: this.owner, players: this.roster(), over: this.over, teams: this.teamKills.slice(), rope: this.rope ? { ...this.rope, age: Date.now() - this.rope.t0 } : null, drop: this.drop && !this.drop.taken ? { ...this.drop, age: Date.now() - this.drop.t0 } : null });
     this.broadcast({ t: 'roster', players: this.roster(), cfg: this.cfg, target: this.target, owner: this.owner, teams: this.teamKills.slice(), joined: p.id }, p);
-    this.log(`  + ${p.name} joined (${this.humans().length}/${this.maxHumans})`);
+    this.log(`  + ${p.name} ${p.back ? 'rejoined' : 'joined'} (${this.humans().length}/${this.maxHumans})`);
     this.spawn(p);
     for (const b of fresh) this.spawn(b);
     return p;
@@ -109,12 +121,16 @@ class Match {
   leave(id) {
     const p = this.players.get(id); if (!p) return;
     this.players.delete(id);
+    if (!p.bot && (p.kills || p.deaths)) {
+      const now = Date.now(); for (const [k, g] of this.ghosts) if (now - g.t > GHOST_MS) this.ghosts.delete(k);
+      this.ghosts.set(p.name.toLowerCase(), { kills: p.kills, deaths: p.deaths, st: p.st, team: p.team, color: p.color, gen: this.gen, t: now });
+    }
     this.broadcast({ t: 'leave', id });
     this.log(`  - ${p.name} left (${this.humans().length}/${this.maxHumans})`);
     const fresh = this.sync();
     this.pushRoster();
     for (const b of fresh) this.spawn(b);
-    if (!this.humans().length) { this.over = false; this.rope = null; this.drop = null; }
+    if (!this.humans().length) { this.over = false; this.rope = null; this.drop = null; if (!this.ghosts.size) this.teamKills = [0, 0]; }
   }
   applyCfg(c) {
     this.setCfg(c);
@@ -144,12 +160,13 @@ class Match {
   spawn(p) {
     if (!this.players.has(p.id) || p.alive || (!p.bot && !p.ready)) return;
     const s = this.pickSpawn(p);
-    p.hp = MAX_HP; p.alive = true; p.pos = [SPAWNS[s][0], 0, SPAWNS[s][1]]; p.lastHurt = 0;
-    this.broadcast({ t: 'spawn', id: p.id, s });
+    p.hp = MAX_HP; p.alive = true; p.pos = [SPAWNS[s][0], 0, SPAWNS[s][1]]; p.lastHurt = 0; p.shield = Date.now() + SHIELD_MS;
+    this.broadcast({ t: 'spawn', id: p.id, s, sh: SHIELD_MS });
   }
   enemies(a, b) { return a !== b && (this.cfg.mode !== 'team' || a.team !== b.team); }
   damage(t, dmg, from, head, w, cause) {
     if (!t || !t.alive || this.over) return;
+    if (from && from !== t && t.shield && Date.now() < t.shield) return; // spawn protection
     t.hp -= dmg; t.lastHurt = Date.now(); if (from && from !== t) from.st.dmg += Math.min(dmg, Math.max(0, t.hp + dmg));
     this.broadcast({ t: 'hp', id: t.id, hp: Math.max(0, Math.round(t.hp)), from: from ? from.id : 0, dmg });
     if (t.hp > 0) return;
@@ -180,7 +197,7 @@ class Match {
     };
   }
   restart(withRoster) {
-    this.gen++; this.over = false; this.teamKills = [0, 0];
+    this.gen++; this.over = false; this.teamKills = [0, 0]; this.ghosts.clear();
     for (const p of this.players.values()) { p.kills = 0; p.deaths = 0; p.alive = false; p.st = newStats(); }
     if (withRoster) this.pushRoster();
     this.broadcast({ t: 'start', target: this.target, cfg: this.cfg, ...this.scoresMsg() });
@@ -200,7 +217,7 @@ class Match {
         this.broadcast(m, p); break;
       case 'shot': {
         const a = m.as ? asBot(m.as) : p; if (!a) return;
-        a.st.shots++; m.id = a.id; delete m.as; this.broadcast(m, p); break;
+        a.st.shots++; a.shield = 0; m.id = a.id; delete m.as; this.broadcast(m, p); break; // firing ends spawn protection
       }
       case 'hit': {
         const a = m.as ? asBot(m.as) : p, t = this.players.get(m.target);
@@ -226,6 +243,7 @@ class Match {
       }
       case 'nade': // a thrown grenade or a launcher round: everyone else draws the same arc
         if (!Array.isArray(m.o) || !Array.isArray(m.v)) return;
+        p.shield = 0;
         this.broadcast({ t: 'nade', id: p.id, k: String(m.k).slice(0, 1), o: m.o.slice(0, 3), v: m.v.slice(0, 3), f: +m.f || 0, n: m.n | 0 }, p); break;
       case 'boom':
         if (!Array.isArray(m.p)) return;
@@ -265,4 +283,4 @@ class Match {
   close() { clearInterval(this.iv); }
 }
 
-module.exports = { Match, MAX_HP, SPAWNS, ROPE_POINTS, TEAM_NAMES, MAX_BOTS, ROPE_LIFE, RESPAWN_MS, CAMOS };
+module.exports = { Match, MAX_HP, SPAWNS, ROPE_POINTS, TEAM_NAMES, MAX_BOTS, ROPE_LIFE, RESPAWN_MS, CAMOS, SHIELD_MS };

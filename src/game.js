@@ -39,7 +39,7 @@ const CTL_PREF = (() => { const q = new URLSearchParams(location.search).get('to
 const TOUCH = CTL_PREF === 'touch' || (CTL_PREF === 'auto' && TOUCH_AUTO);
 const QKEY = TOUCH ? 'qualityT' : 'quality2';
 const settings = { name: store.get('name', ''), sens: store.get('sens', 1), quality: store.get(QKEY, TOUCH ? 'phone' : 'auto'), autoFire: !!store.get('autofire', TOUCH), gyro: !!store.get('gyro', false), fov: clamp(+store.get('fov', 75) || 75, 60, 100), vol: clamp(+store.get('vol', 0.9), 0, 1),
-  color: store.get('color', -1) | 0, camo: store.get('camo', 'std'), skin: store.get('skin', 'std'), primary: clamp(store.get('primary', 0) | 0, 0, 2) };
+  color: store.get('color', -1) | 0, camo: store.get('camo', 'std'), skin: store.get('skin', 'std'), primary: clamp(store.get('primary', 0) | 0, 0, 2), tips: !!store.get('tips', true) };
 if (!QUALITY[settings.quality]) settings.quality = TOUCH ? 'phone' : 'auto';
 const PALETTE = [0xffb547, 0x5fd0ff, 0xa6e35a, 0xff6fb5, 0xf2efe6, 0xff7a45, 0xb48cff, 0x2f7fe0]; // armband colours a player can pick
 const PALETTE_CSS = ['#ffb547', '#5fd0ff', '#a6e35a', '#ff6fb5', '#f2efe6', '#ff7a45', '#b48cff', '#4f97f0'];
@@ -1850,6 +1850,7 @@ function fire() {
       let owner = h.object.userData.owner;
       if (!owner) { let p = h.object; while (p && !p.userData.owner) p = p.parent; owner = p && p.userData.owner; }
       if (owner && owner.kind === 'target') { if (pi < 3) bloodPuff(h.point, d.clone().negate()); hitTarget(owner, head); headAny = headAny || head; }
+      else if (owner && owner.shieldUntil > performance.now()) { if (hitP === h.point) hitP = null; }
       else if (owner && !isFriend(owner.id)) { if (pi < 3) bloodPuff(h.point, d.clone().negate()); const c = dmgBy.get(owner) || { dmg: 0, head: false }; c.dmg += w.scope ? sniperDmg(part, h.distance) : w.dmg * partK(w, part) * fall * R(0.95, 1.05); c.head = c.head || head; dmgBy.set(owner, c); headAny = headAny || head; }
       else if (owner && owner.kind === 'vehicle') { owner.onHit(); }
     } else if (hw) { e = o.clone().addScaledVector(d, hw.t); if (impacts++ < 5) impact(e, hw.n, hw.water); }
@@ -1887,6 +1888,7 @@ function fire() {
   if (vm.pistol) P.slideKick = 1;
   if (w.shake) { HITS.r.v += R(-1, 1) * w.shake; HITS.p.v += R(0.2, 0.6) * w.shake * 0.6; }
   SFX.shot(P.weapon, null, { indoor: indoorAt(P.pos) });
+  P.shieldUntil = 0; // firing ends your spawn protection
   netSend({ t: 'shot', o: [muzzleWorld.x, muzzleWorld.y, muzzleWorld.z], e: [endP.x, endP.y, endP.z], w: P.weapon, n: hw && !hitP ? hw.n : null, wt: !!(hw && hw.water && !hitP) });
   noiseForBots(P.pos, myId);
 }
@@ -2138,6 +2140,8 @@ viewmodels.forEach(v => { if (v.ch) v.chBase = v.ch.position.z; });
 const remotes = new Map();
 const playerInfo = new Map(); // id -> {id,name,slot,kills,deaths,hp,alive,bot,team,look}
 function bandColorFor(info) { return info.team >= 0 ? TEAM_COLORS[info.team] : info.bot ? 0x6b6a5c : PALETTE[colorIdx(info)]; }
+const SHIELD_GEO = new THREE.CylinderGeometry(0.55, 0.55, 2.05, 20, 1, true);
+const SHIELD_MAT = new THREE.MeshBasicMaterial({ color: 0x7fd4ff, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
 class Remote {
   constructor(info) {
     this.id = info.id; this.kind = 'player'; this.bot = !!info.bot; this.look = info.look; this.team = info.team;
@@ -2164,7 +2168,7 @@ class Remote {
       op.g.position.copy(this.pos);
       if (this.deadT > 4) op.g.visible = false;
       if (this.tag) this.tag.visible = false;
-      return;
+      this.shieldFx(); return;
     }
     this.lastPos.copy(this.pos);
     if (this.direct) { const b = this.direct; this.pos.copy(b.pos); this.yaw = b.yaw; this.pitch = b.pitch; this.crouch = b.crouch; this.w = b.w; this.flags = b.flags; }
@@ -2177,6 +2181,7 @@ class Remote {
       this.pos.copy(a.p).lerp(b.p, k);
       this.yaw = a.y + angDiff(a.y, b.y) * k; this.pitch = lerp(a.pi, b.pi, k); this.crouch = lerp(a.c, b.c, k); this.w = b.w | 0; this.flags = b.f;
     }
+    this.shieldFx();
     if (dt > 0) { this.vel.lerp(new V3((this.pos.x - this.lastPos.x) / dt, 0, (this.pos.z - this.lastPos.z) / dt), Math.min(1, dt * 10)); this.vy = lerp(this.vy || 0, clamp((this.pos.y - this.lastPos.y) / dt, -15, 15), Math.min(1, dt * 8)); }
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const vf = -(this.vel.x * sy + this.vel.z * cy), vs = this.vel.x * cy - this.vel.z * sy;
@@ -2192,6 +2197,13 @@ class Remote {
     this.stepAcc += sp * dt; if (this.stepAcc > 1.7 && this.crouch < 0.5 && sp > 2.5 && !rope) { this.stepAcc = 0; SFX.step(this.pos, sp > 5.5 ? 1.4 : 1, surfaceAt(this.pos)); }
     if (this.tag) { this.tag.visible = true; this.tag.position.set(this.pos.x, this.pos.y + 2.25 - 0.5 * this.crouch, this.pos.z); const d = this.tag.position.distanceTo(camera.position); const sc = clamp(d * 0.035, 0.35, 1.6); this.tag.scale.set(sc * 2.4, sc * 0.6, 1); }
   }
+  shieldFx() { // a faint blue shimmer around a player who just spawned and can't be hurt yet
+    const on = this.alive && this.shieldUntil > performance.now();
+    if (on && !this.shieldM) { this.shieldM = new THREE.Mesh(SHIELD_GEO, SHIELD_MAT); this.shieldM.renderOrder = 2; scene.add(this.shieldM); }
+    if (!this.shieldM) return;
+    this.shieldM.visible = on;
+    if (on) { this.shieldM.position.set(this.pos.x, this.pos.y + 1 - 0.3 * this.crouch, this.pos.z); SHIELD_MAT.opacity = 0.12 + 0.07 * Math.sin(performance.now() / 110); }
+  }
   muzzle() { return muzzleWorld(this.op, new V3()); }
   die(killerPos) {
     this.alive = false; this.deadT = 0;
@@ -2199,12 +2211,12 @@ class Remote {
     const fwd = new V3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     killOperator(this.op, fwd.dot(toK) > 0 ? -1 : 1);
   }
-  hide() { this.alive = false; this.op.g.visible = false; if (this.tag) this.tag.visible = false; }
+  hide() { this.alive = false; this.op.g.visible = false; if (this.tag) this.tag.visible = false; if (this.shieldM) this.shieldM.visible = false; }
   respawn(s) {
     const sp = SPAWNS[s]; this.alive = true; reviveOperator(this.op); this.snaps = [];
     const yaw = Math.atan2(sp[0], sp[1] - 7); this.pos.set(sp[0], 0, sp[1]); this.lastPos.copy(this.pos); this.vel.set(0, 0, 0); this.push({ p: [sp[0], 0, sp[1]], y: yaw, pi: 0, c: 0, w: 0 });
   }
-  dispose() { scene.remove(this.op.g); if (this.tag) scene.remove(this.tag); }
+  dispose() { scene.remove(this.op.g); if (this.tag) scene.remove(this.tag); if (this.shieldM) scene.remove(this.shieldM); }
 }
 function nameTag(name, css) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d');
@@ -2293,25 +2305,43 @@ function startLocal() {
   netMode = 'local'; online = true;
   localMe = localMatch.join(roleName(true), m => { const c = clone(m); setTimeout(() => onNet(c), 0); }, true, hostCfg, myProfile());
 }
-function connect(lobby) {
+function connect(lobby, re) {
   return new Promise(resolve => {
     const p2p = P2P.status();
     if (location.protocol === 'file:' && !p2p) return resolve(false);
     if (webMode && !p2p) return resolve(false);
     let done = false;
-    try { ws = p2p ? P2P.openSocket() : new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); } catch (e) { return resolve(false); }
+    let sock = null;
+    try { ws = sock = p2p ? P2P.openSocket() : new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); } catch (e) { return resolve(false); }
     const giveUp = () => { if (!done) { done = true; try { ws.close(); } catch (e) { } ws = null; resolve(false); } };
     let to = setTimeout(giveUp, /^(localhost|127\.)/.test(location.hostname) ? 5000 : 12000);
-    ws.onopen = () => { clearTimeout(to); to = setTimeout(giveUp, 20000); ws.send(JSON.stringify({ t: 'hello', ...myProfile(), name: roleName(p2p ? p2p.kind === 'host' : /^(localhost|127\.)/.test(location.hostname)), cfg: hostCfg, lobby: !!lobby })); };
+    ws.onopen = () => { clearTimeout(to); to = setTimeout(giveUp, 20000); ws.send(JSON.stringify({ t: 'hello', ...myProfile(), name: roleName(p2p ? p2p.kind === 'host' : /^(localhost|127\.)/.test(location.hostname)), cfg: hostCfg, lobby: !!lobby, re: re || 0 })); };
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'welcome' && !done) { done = true; clearTimeout(to); online = true; netMode = 'ws'; resolve(true); }
       if (m.t === 'full' && !done) { done = true; clearTimeout(to); resolve('full'); }
       onNet(m);
     };
-    ws.onclose = () => { if (!done) { done = true; clearTimeout(to); resolve(false); } else if (online) { online = false; showBanner('Connection lost', P2P.status() ? (P2P.status().kind === 'host' ? 'The link to the other players dropped. Reload to host a new match.' : 'The host closed their game or the connection dropped. Reload and join again with the host\'s new code.') : /trycloudflare\.com$/.test(location.hostname) ? 'The host closed Tidebreak or the internet link dropped. Reload to rejoin, or ask the host for the new join code.' : 'The host stopped the server or the Wi-Fi dropped. Reload the page to rejoin.'); } };
+    ws.onclose = () => { if (!done) { done = true; clearTimeout(to); resolve(false); } else if (online && ws === sock) { online = false; lostConnection(); } };
     ws.onerror = () => { };
   });
+}
+const lostText = () => P2P.status() ? (P2P.status().kind === 'host' ? 'The link to the other players dropped. Reload to host a new match.' : 'The host closed their game or the connection dropped. Reload and join again with the host\'s new code.') : /trycloudflare\.com$/.test(location.hostname) ? 'The host closed Tidebreak or the internet link dropped. Reload to rejoin, or ask the host for the new join code.' : 'The host stopped the server or the Wi-Fi dropped. Reload the page to rejoin.';
+// A dropped link tries to get back in by itself for about half a minute. The match keeps your score for 10 minutes.
+let rejoining = false;
+async function lostConnection() {
+  const p2p = P2P.status();
+  if (rejoining || netMode !== 'ws' || (p2p && p2p.kind === 'host')) { showBanner('Connection lost', lostText()); return; }
+  rejoining = true; const oldId = myId, tries = 8;
+  for (let i = 1; i <= tries; i++) {
+    showBanner('Reconnecting…', `Attempt ${i} of ${tries}. Your score is kept.`);
+    let ok = false;
+    try { if (p2p) await P2P.rejoin(); ok = await connect(!deployed, oldId); } catch (e) { ok = false; }
+    if (ok === true) { rejoining = false; showBanner('Back in the match', 'Your score was kept.', 2500); feed('<span>Reconnected</span>'); return; }
+    if (ok === 'full') break;
+    await new Promise(r => setTimeout(r, 4000));
+  }
+  rejoining = false; showBanner('Connection lost', lostText());
 }
 function nameOf(id) { if (id === myId) return settings.name || 'You'; const p = playerInfo.get(id); return p ? p.name : 'Operator'; }
 function colorOf(id) { const p = playerInfo.get(id); return p ? (p.team >= 0 ? TEAM_CSS[p.team] : p.bot ? '#d8d2c4' : PALETTE_CSS[colorIdx(p)]) : '#fff'; }
@@ -2341,6 +2371,7 @@ function nearMiss(a, e) {
   if (close < 1.5 && P.alive && proj > 1) SFX.crack(a.clone().addScaledVector(seg, proj));
 }
 function botShot(b, ev, r, list) {
+  if (r) r.shieldUntil = 0;
   const W = WEAPONS[ev.w];
   const hw = rayWorld(ev.o, ev.dir, W.range), far = hw ? hw.t : W.range;
   const hc = rayCombatants(ev.o, ev.dir, far, list, b.id);
@@ -2411,7 +2442,8 @@ function onNet(m) {
       else { const r = remotes.get(m.id); if (r) r.hide(); const b = bots.get(m.id); if (b) b.alive = false; }
       break;
     case 'spawn': {
-      if (m.id === myId) respawnLocal(m.s); else { const r = remotes.get(m.id); if (r) r.respawn(m.s); }
+      const shUntil = performance.now() + (m.sh || 0);
+      if (m.id === myId) { respawnLocal(m.s); P.shieldUntil = shUntil; } else { const r = remotes.get(m.id); if (r) { r.respawn(m.s); r.shieldUntil = shUntil; } }
       const b = bots.get(m.id); if (b) b.spawn(SPAWNS[m.s][0], SPAWNS[m.s][1]);
       const p = playerInfo.get(m.id); if (p) { p.alive = true; p.hp = MAX_HP; } break;
     }
@@ -2420,7 +2452,7 @@ function onNet(m) {
     case 'shot': {
       const r = remotes.get(m.id); const o = new V3(...m.o), e = new V3(...m.e);
       const mz = r && r.alive ? r.muzzle() : o;
-      if (r) r.op.recoil = 1;
+      if (r) { r.op.recoil = 1; r.shieldUntil = 0; }
       if (Math.random() < 0.55 || m.w === 1) tracer(mz, e);
       worldFlash(mz, 50); SFX.shot(m.w, mz, { supp: !!(r && lookFor(r.look).gun.supp && m.w !== 2), indoor: indoorAt(mz) });
       if (m.n) impact(e, m.n, m.wt);
@@ -2463,7 +2495,7 @@ function onNet(m) {
       showBanner('New match', cfg.mode === 'team' ? `Teams · first team to ${killTarget} kills` : `First to ${killTarget} kills`, 2500); break;
     case 'rope': startRopeHeli(m); break;
     case 'chat': chatAdd(`<b style="color:${colorOf(m.id)}">${esc(m.id === myId ? (settings.name || 'You') : m.name)}</b> ${esc(m.text)}`); if (m.id !== myId) SFX.blip(); break;
-    case 'nade': { const r = remotes.get(m.id); addNade(m.k, new V3(...m.o), new V3(...m.v), m.f, false, m.id, m.n); if (m.k === 'l') SFX.boom(new V3(...m.o), 0.3); else if (r) SFX.mech('pouch', r.pos); break; }
+    case 'nade': { const r = remotes.get(m.id); if (r) r.shieldUntil = 0; addNade(m.k, new V3(...m.o), new V3(...m.v), m.f, false, m.id, m.n); if (m.k === 'l') SFX.boom(new V3(...m.o), 0.3); else if (r) SFX.mech('pouch', r.pos); break; }
     case 'boom': remoteBoom(m); break;
     case 'drop': startDrop(m); break;
     case 'taken': if (drop && drop.n === m.n) endDrop(); if (m.id) feed(`<b style="color:${colorOf(m.id)}">${esc(nameOf(m.id))}</b> <span>took the supply crate · grenade launcher</span>`); if (m.id === myId) giveLauncher(); break;
@@ -2566,7 +2598,45 @@ function showBoard(final = false) {
 function hideBoard() { if (!matchOver) $('board').hidden = true; }
 function updateSlotsHUD() { $('slots').innerHTML = WEAPONS.map((w, i) => w.launch && !P.hasLauncher ? '' : `<span class="${i === P.weapon ? 'on' : ''}">${i + 1} ${w.launch ? 'Launcher' : w.name.split(' ')[0]}</span>`).join(''); }
 let lastHud = '';
+// First-match tips: one short line at a time near the top of the screen, once per device. Menu > Control tips turns them back on.
+const TIPS = TOUCH ? [
+  'Touch the left side of the screen for a joystick to move. Drag on the right side to look around.',
+  'Push the joystick up to the top edge to sprint.',
+  'Tap Aim to raise your sights. With auto-fire on, you shoot when your sights are on someone.',
+  'Swap changes guns. Reload, Frag and Flash are on the right side.',
+  'IR switches on the infrared sensor for a few seconds.',
+  'When the helicopter lowers a rope, walk up to it and tap Use to grab it.',
+  'Health comes back after five seconds out of fire. Ammo crates refill your magazines.',
+  'You can\'t be hurt for 3 seconds after you spawn, or until you fire.',
+  '☰ opens the menu, ≡ shows the scores and ✎ opens chat.'
+] : [
+  'Move with W A S D and aim with the mouse. Left click fires, right click aims down the sights.',
+  'Hold Shift to sprint. Press C while sprinting to slide, and Space near a low wall to vault it.',
+  'Keys 1 to 4 switch guns: machine gun, sniper, shotgun, sidearm. R reloads.',
+  'G throws a frag grenade. X throws a flashbang.',
+  'F switches on the infrared sensor for a few seconds.',
+  'When the helicopter lowers a rope, walk up to it and press E to grab it.',
+  'Health comes back after five seconds out of fire. Ammo crates refill your magazines.',
+  'You can\'t be hurt for 3 seconds after you spawn, or until you fire.',
+  'Enter opens chat, Tab shows the scores and Esc opens the menu.'
+];
+let tipI = clamp(store.get('tipi', 0) | 0, 0, TIPS.length), tipT = -2.5, tipOn = false, tipEl = null;
+function tipHide() { if (tipOn) { tipOn = false; tipEl.classList.remove('on'); } }
+function tipTick(dt) {
+  tipEl = tipEl || $('tip');
+  if (!settings.tips || tipI >= TIPS.length || !P.alive || chatOpen || P.kcOn) { if (tipOn) { tipHide(); tipT = -2; } return; }
+  tipT += dt;
+  if (!tipOn && tipT >= 0) { tipEl.textContent = TIPS[tipI]; tipEl.classList.add('on'); tipOn = true; }
+  else if (tipOn && tipT >= 6.5) {
+    tipHide(); tipI++; store.set('tipi', tipI); tipT = -8;
+    if (tipI >= TIPS.length) { settings.tips = false; store.set('tips', false); syncTipsOpt(); }
+  }
+}
+function syncTipsOpt() { document.querySelectorAll('#opttips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(+settings.tips))); }
+let shieldEl = null;
 function updateHUD(dt) {
+  tipTick(dt);
+  shieldEl = shieldEl || $('shield'); const shOn = P.alive && P.shieldUntil > performance.now(); if (shieldEl.hidden === shOn) shieldEl.hidden = !shOn;
   const w = WEAPONS[P.weapon], a = P.ammo[P.weapon];
   const s = `${a.mag}|${a.reserve}|${P.hp}|${P.weapon}|${P.reloadT > 0}`;
   if (s !== lastHud) {
@@ -2781,7 +2851,7 @@ function addNade(k, o, v, fuse, mine, id, n) {
   nades.push({ k, p: o.clone(), v: v.clone(), t: fuse, mine, id, n, m, rest: false, age: 0 });
 }
 function launchNade(k, o, v) {
-  const n = ++nadeN, f = NADE[k].fuse; addNade(k, o, v, f, true, myId, n);
+  const n = ++nadeN, f = NADE[k].fuse; addNade(k, o, v, f, true, myId, n); P.shieldUntil = 0;
   netSend({ t: 'nade', k, o: o.toArray().map(x => +x.toFixed(2)), v: v.toArray().map(x => +x.toFixed(2)), f, n });
 }
 function throwNade(k) {
@@ -5059,6 +5129,10 @@ document.body.classList.toggle('touch', TOUCH);
   $('optctl').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.dataset.v === CTL_PREF) return; store.set('controls', b.dataset.v); history.replaceState(null, '', location.pathname + location.hash); location.reload(); });
   $('ctlrow').hidden = !(TOUCH_CAPABLE || TOUCH); $('ctlnow').textContent = TOUCH ? 'touch screen' : 'keyboard and mouse';
 }
+{ // control tips on or off; turning them on starts them again from the first one
+  syncTipsOpt();
+  $('opttips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; settings.tips = b.dataset.v === '1'; store.set('tips', settings.tips); if (settings.tips) { tipI = 0; tipT = -1.5; store.set('tipi', 0); } else tipHide(); syncTipsOpt(); });
+}
 const qButtons = [...document.querySelectorAll('#quality button')];
 const syncQ = () => qButtons.forEach(b => b.setAttribute('aria-pressed', b.dataset.q === settings.quality));
 qButtons.forEach(b => b.addEventListener('click', () => { settings.quality = b.dataset.q; store.set(QKEY, settings.quality); dynScale = 1; syncQ(); setupPost(); }));
@@ -5229,7 +5303,7 @@ function showWebLobby() {
   const fromHash = P2P.normCode((location.hash || '').replace(/^#(join=)?/, ''));
   if (fromHash) inp.value = fromHash;
   const why = e => e && e.type === 'peer-unavailable' ? 'No match found with that code. Check it with the host, and make sure their game is open and showing the code.'
-    : e && e.type === 'timeout' ? 'Could not reach the host. If you are in different houses, one of the networks may block direct connections; try again, or both join the same Wi-Fi.'
+    : e && e.type === 'timeout' ? 'Could not reach the host after 3 tries, using the backup relay too. Check that the host\'s game is still open and showing this code, then try again.'
     : e && (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') ? 'Could not reach the matchmaking service. Check the internet connection and try again.'
     : e && e.type === 'browser-incompatible' ? 'This browser does not support direct connections. Use Chrome or Safari.'
     : 'Something went wrong (' + esc((e && (e.type || e.message)) || 'unknown') + '). Try again.';
@@ -5249,7 +5323,7 @@ function showWebLobby() {
     if (code.length < 4) { msg.className = 'err'; msg.textContent = 'Type the 5-letter code shown on the host\'s screen.'; return; }
     lock(true); msg.className = ''; msg.textContent = 'Looking for match ' + code + '…';
     try {
-      await P2P.join(code);
+      await P2P.join(code, (n, of) => { msg.textContent = `Still trying to reach match ${code} (try ${n} of ${of})…`; });
       msg.innerHTML = '<b style="color:var(--ink)">Connected to match ' + esc(code) + '.</b> You are in the lobby. Click Deploy to drop in.'; updateHostUI();
       setStatus('Connected to the host. Deploy to join the match.', 'ok');
       if (await enterLobby(code) === 'full') { lock(false); msg.className = 'err'; msg.textContent = 'That match is full (4 players). Ask the host who is in, or try again later.'; setStatus('That match is full (4 players).', 'warn'); }
