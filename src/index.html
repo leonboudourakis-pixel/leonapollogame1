@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tidebreak">
+<meta name="theme-color" content="#07090c">
 <title>Tidebreak</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Saira+Condensed:wght@500;700;800&display=swap">
@@ -114,6 +119,9 @@ input[type=range]{accent-color:var(--amber);width:200px}
 #banner{position:absolute;left:50%;top:30%;transform:translateX(-50%);text-align:center;display:grid;gap:6px}
 #banner b{font:800 44px/1 var(--display);text-transform:uppercase;letter-spacing:.04em}
 #banner span{color:var(--dim);font-size:13px}
+#shield{position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#9fe0ff;text-shadow:0 0 6px rgba(80,180,255,.6);pointer-events:none}
+#tip{position:absolute;left:50%;top:23%;transform:translate(-50%,-6px);max-width:min(560px,86vw);text-align:center;font-size:14px;line-height:1.4;background:var(--panel);padding:8px 14px;border-radius:6px;opacity:0;transition:opacity .35s,transform .35s;pointer-events:none}
+#tip.on{opacity:1;transform:translate(-50%,0)}
 #prompt{position:absolute;left:50%;top:62%;transform:translateX(-50%);font-size:12px;letter-spacing:.1em;text-transform:uppercase;background:var(--panel);padding:6px 12px}
 #hitflash{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(120,0,0,0) 35%,rgba(150,10,10,.55) 75%,rgba(90,0,0,.9) 100%)}
 #dmg{position:absolute;left:50%;top:50%}
@@ -181,6 +189,66 @@ input[type=range]{accent-color:var(--amber);width:200px}
 #loadout .seg{flex-wrap:wrap}
 #loadout .seg button{padding:7px 10px;font-size:11px}
 @media (max-width:640px){ .overlay{background:rgba(7,9,12,.9)} #hpnum,#ammo{font-size:40px} }
+/* ---------- Touch (phones and tablets) ---------- */
+body:not(.touch) .touchonly{display:none!important}
+body.touch .kbmonly{display:none!important}
+body.touch{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body.touch input{-webkit-user-select:text;user-select:text}
+#touch{position:fixed;inset:0;z-index:11;touch-action:none;--ri:env(safe-area-inset-right,0px);--bi:env(safe-area-inset-bottom,0px);--li:env(safe-area-inset-left,0px);--ti:env(safe-area-inset-top,0px)}
+#touch .tb{position:absolute;display:grid;place-items:center;border-radius:50%;width:var(--s,50px);height:var(--s,50px);
+  right:calc(var(--r) + var(--ri));bottom:calc(var(--b) + var(--bi));background:rgba(9,11,15,.34);border:1.5px solid rgba(236,230,218,.4);
+  color:rgba(236,230,218,.92);font:700 11px/1 var(--display);letter-spacing:.1em;text-transform:uppercase;text-shadow:0 1px 2px #000;
+  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);transition:transform .06s,background .06s}
+#touch .tb.down{transform:scale(.92);background:rgba(236,230,218,.28)}
+#touch .tb.on{background:rgba(255,181,71,.32);border-color:var(--amber);color:#fff}
+#touch .tb.fire{font-size:15px;border-width:2px;background:rgba(255,91,69,.2);border-color:rgba(255,125,105,.75)}
+#touch .tb.fire.down{background:rgba(255,91,69,.45)}
+#touch .tb.sm{font-size:10px;letter-spacing:.06em}
+#touch .tb.top{bottom:auto;right:auto;top:calc(10px + var(--ti));left:calc(var(--l) + var(--li));border-radius:6px;width:40px;height:34px;font-size:15px;letter-spacing:0}
+#touch .tb.tr{bottom:auto;top:calc(10px + var(--ti));width:48px;height:34px;border-radius:6px}
+#touch .tb.fire.down{background:rgba(255,91,69,.45)}
+#touch .scopeonly{display:none!important}
+#touch.scoped .scopeonly{display:grid!important}
+#touch.scoped .noscope{display:none!important}
+#stick{position:absolute;left:calc(118px + var(--li));top:calc(100% - 118px - var(--bi));width:116px;height:116px;margin:-58px 0 0 -58px;border-radius:50%;
+  border:1.5px solid rgba(236,230,218,.22);background:rgba(9,11,15,.14);pointer-events:none;opacity:.55;transition:opacity .15s}
+#stick.on{opacity:1;border-color:rgba(236,230,218,.4);background:rgba(9,11,15,.26);transition:none}
+#stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(236,230,218,.5);box-shadow:0 1px 6px rgba(0,0,0,.5)}
+#stick.sprint i{background:var(--amber)}
+#rotate{display:none;position:fixed;inset:0;z-index:60;background:var(--bg);place-items:center;text-align:center;padding:30px;font:700 22px/1.3 var(--display);letter-spacing:.06em;text-transform:uppercase}
+#rotate span{display:block;font:400 13px/1.5 var(--mono);letter-spacing:0;text-transform:none;color:var(--dim);margin-top:10px}
+@media (orientation:portrait){ body.touch.playing #rotate{display:grid} }
+body.touch #net,body.touch #slots{display:none}
+/* phone menu: name, Deploy and the match code first, settings below */
+body.touch .dossier>*{order:6}
+body.touch .dossier>.eyebrow,body.touch .dossier>h1{order:0}
+body.touch #namefield{order:1} body.touch #deployrow{order:2} body.touch #webbox,body.touch #joinbox,body.touch #lobby{order:3} body.touch #hostnote{order:4} body.touch .lede{order:5}
+body.touch #vitals{bottom:auto;top:calc(54px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));gap:2px}
+body.touch #vitals .label{display:none}
+body.touch #hpnum{font-size:30px}
+body.touch #hpbar,body.touch #irbar{width:130px}
+body.touch #tools{margin-top:4px}
+body.touch #arms{right:auto;left:50%;transform:translateX(-50%);bottom:calc(6px + env(safe-area-inset-bottom,0px));justify-items:center;text-align:center;gap:2px}
+body.touch #ammo{font-size:30px}
+body.touch #ammo small{font-size:16px}
+body.touch #slots span{font-size:9px;padding:2px 4px}
+body.touch #net{left:calc(150px + env(safe-area-inset-left,0px));top:calc(20px + env(safe-area-inset-top,0px))}
+body.touch #score{padding:5px 12px;gap:12px}
+body.touch #score .p b{font-size:22px}
+body.touch #feed{top:calc(52px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px))}
+body.touch #feed div{font-size:10px;padding:3px 7px}
+body.touch #chat{bottom:auto;top:calc(130px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));width:min(330px,45vw)}
+body.touch #chatlog div{font-size:11px}
+body.touch #banner b{font-size:30px}
+body.touch #prompt{top:auto;bottom:calc(74px + env(safe-area-inset-bottom,0px));font-size:10px}
+body.touch #threat{top:13%;font-size:12px;padding:6px 12px}
+body.touch #tip{font-size:13px;padding:6px 12px}
+body.touch #scope .info{top:calc(50% + 34vmin)}
+@media (max-height:500px){
+  body.touch .dossier{padding-block:18px;gap:14px}
+  body.touch h1{font-size:44px}
+  body.touch .eyebrow{display:none}
+}
 @media (prefers-reduced-motion:reduce){ #feed div,#dmg i{animation-duration:.01s} }
 </style>
 </head>
@@ -210,6 +278,8 @@ input[type=range]{accent-color:var(--amber);width:200px}
   <div id="feed"></div>
   <div id="banner" hidden><b id="bannerT"></b><span id="bannerS"></span></div>
   <div id="prompt" hidden></div>
+  <div id="shield" hidden>Spawn protection</div>
+  <div id="tip" aria-live="polite"></div>
   <div class="corner" id="vitals"><span class="label">Health</span><div id="hpnum">200</div><div id="hpbar"><b style="width:100%"></b></div>
     <div id="tools"><span class="label" id="irlabel">F · Infrared</span><div id="irbar"><b style="width:100%"></b></div><div id="nades"></div></div></div>
   <div class="corner" id="arms"><div id="slots"></div><div id="ammo">30<small> / 120</small></div><div id="wname">Carbine</div></div>
@@ -217,22 +287,52 @@ input[type=range]{accent-color:var(--amber);width:200px}
   <div id="white"></div>
 </div>
 
+<div id="touch" hidden>
+  <div id="stick"><i></i></div>
+  <div class="tb top" data-act="pause" style="--l:12px" aria-label="Menu">☰</div>
+  <div class="tb top" data-act="score" style="--l:58px" aria-label="Scores">≡</div>
+  <div class="tb top" data-act="chat" style="--l:104px" aria-label="Chat">✎</div>
+  <div class="tb fire" data-act="fire" style="--s:74px;--r:14px;--b:92px">Fire</div>
+  <div class="tb" id="tAim" data-act="aim" style="--s:54px;--r:24px;--b:176px">Aim</div>
+  <div class="tb" data-act="jump" style="--s:52px;--r:14px;--b:16px">Jump</div>
+  <div class="tb sm" id="tCrouch" data-act="crouch" style="--s:48px;--r:76px;--b:14px">Crouch</div>
+  <div class="tb sm" data-act="reload" style="--s:44px;--r:134px;--b:12px">Reload</div>
+  <div class="tb sm" data-act="swap" style="--s:44px;--r:188px;--b:12px">Swap</div>
+  <div class="tb sm tr" id="tUse" data-act="use" style="--r:14px">Use</div>
+  <div class="tb sm tr noscope" data-act="frag" style="--r:176px">Frag</div>
+  <div class="tb sm tr noscope" data-act="flash" style="--r:122px">Flash</div>
+  <div class="tb sm tr noscope" data-act="ir" style="--r:68px">IR</div>
+  <div class="tb sm scopeonly" data-act="steady" style="--s:50px;--r:92px;--b:80px">Steady</div>
+  <div class="tb sm tr scopeonly" data-act="zoom" style="--r:68px">Zoom</div>
+</div>
+<div id="rotate">Turn your phone sideways<span>Tidebreak plays in landscape.</span></div>
+
 <div class="overlay" id="menu">
   <div class="dossier">
     <div class="eyebrow"><span>Hellenic Special Forces</span><span>Limani Kessa · Aegean · 1930 local</span></div>
     <h1>Tide<em>break</em></h1>
     <p class="lede" id="lede">Close-quarters fighting in a harbor compound and village on a Greek island at sunset. Up to <b>4 players</b>, plus bots, free for all or in two teams. <b>First to <span id="tgt">10</span> kills wins.</b> Slip through the taverna, the chapel, the barracks and the old ruin, and when the navy helicopter drops its rope, grab it for a ride across the island.</p>
-    <div class="field">
+    <div class="field" id="namefield">
       <label class="label" for="name">Callsign</label>
       <input type="text" id="name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Your name">
     </div>
     <div class="row">
-      <div class="field"><label class="label" for="sens">Mouse sensitivity</label><input type="range" id="sens" min="0.3" max="2.5" step="0.05" value="1"></div>
-      <div class="field"><span class="label">Graphics</span><div class="seg" id="quality"><button type="button" data-q="auto" title="Adjusts resolution to stay smooth">Auto</button><button type="button" data-q="ultra">Ultra</button><button type="button" data-q="high">High</button><button type="button" data-q="fast">Fast</button></div></div>
+      <div class="field"><label class="label" for="sens"><span class="kbmonly">Mouse sensitivity</span><span class="touchonly">Look sensitivity</span></label><input type="range" id="sens" min="0.3" max="2.5" step="0.05" value="1"></div>
+      <div class="field"><span class="label">Graphics</span><div class="seg" id="quality"><button type="button" data-q="auto" title="Adjusts resolution to stay smooth">Auto</button><button type="button" data-q="phone" class="touchonly" title="Light settings that keep a phone smooth and cool">Phone</button><button type="button" data-q="ultra" class="kbmonly">Ultra</button><button type="button" data-q="high">High</button><button type="button" data-q="fast">Fast</button></div></div>
     </div>
     <div class="row">
       <div class="field"><label class="label" for="fov">Field of view · <span id="fovv">75</span>°</label><input type="range" id="fov" min="60" max="100" step="1" value="75"></div>
       <div class="field"><label class="label" for="vol">Volume</label><input type="range" id="vol" min="0" max="1" step="0.05" value="0.9"></div>
+    </div>
+    <div class="row touchonly">
+      <div class="field"><span class="label">Auto-fire</span><div class="seg" id="optauto"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></div></div>
+      <div class="field"><span class="label">Tilt to aim (gyro)</span><div class="seg" id="optgyro"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></div></div>
+    </div>
+    <div class="row">
+      <div class="field"><span class="label">Control tips during play</span><div class="seg" id="opttips"><button type="button" data-v="0">Off</button><button type="button" data-v="1">On</button></div></div>
+    </div>
+    <div class="row" id="ctlrow" hidden>
+      <div class="field"><span class="label">Controls · <span id="ctlnow"></span></span><div class="seg" id="optctl"><button type="button" data-v="auto">Auto</button><button type="button" data-v="touch">Touch</button><button type="button" data-v="kbm">Keyboard &amp; mouse</button></div></div>
     </div>
     <div class="field" id="loadout">
       <span class="label">Loadout · <span id="prog"></span></span>
@@ -249,7 +349,7 @@ input[type=range]{accent-color:var(--amber);width:200px}
       <div class="field"><span class="label">Bot skill</span><div class="seg" id="cfgskill"><button type="button" data-v="0">Recruit</button><button type="button" data-v="1">Regular</button><button type="button" data-v="2">Veteran</button></div></div>
     </div>
     <div class="cfginfo" id="cfginfo" hidden></div>
-    <div class="row">
+    <div class="row" id="deployrow">
       <button class="deploy" id="deploy" type="button" disabled>Loading…</button>
       <div class="status" id="status"><i></i><span>Starting engine…</span></div>
     </div>
@@ -281,7 +381,15 @@ input[type=range]{accent-color:var(--amber);width:200px}
       </div>
     </div>
     <p class="note" id="hostnote">Ammo crates in the warehouse and on the catwalk refill your magazines. Health recovers after five seconds out of fire.</p>
-    <div class="keys">
+    <div class="keys touchonly">
+      <kbd>Left thumb</kbd><span>Touch anywhere on the left to get a joystick · push it to the top edge to sprint</span>
+      <kbd>Right thumb</kbd><span>Drag anywhere to look, even across the buttons: they only act on a clean tap · hold FIRE and drag to shoot while turning · auto-fire (on by default) shoots when your sights are on someone</span>
+      <kbd>Aim</kbd><span>Tap to raise your sights, tap again to lower · your aim locks on a little</span>
+      <kbd>Use</kbd><span>Grab the helicopter rope (lights up when you can) · climb ladders</span>
+      <kbd>☰ ≡ ✎</kbd><span>Menu · scores · chat</span>
+      <kbd>Full screen</kbd><span>In Safari tap Share, then Add to Home Screen, and start Tidebreak from there</span>
+    </div>
+    <div class="keys kbmonly">
       <kbd>W A S D</kbd><span>Move</span>
       <kbd>Mouse</kbd><span>Aim · left click fires · right click aims down sights</span>
       <kbd>Shift</kbd><span>Sprint · steadies the sniper scope</span>
@@ -296,6 +404,7 @@ input[type=range]{accent-color:var(--amber);width:200px}
       <kbd>Enter</kbd><span>Text chat with the other players</span>
       <kbd>Tab</kbd><span>Scoreboard</span>
       <kbd>Esc</kbd><span>Release the mouse and open this menu</span>
+      <kbd>Controller</kbd><span>Any Bluetooth or USB game controller works too: sticks move and look, right trigger fires, left trigger aims</span>
     </div>
   </div>
 </div>

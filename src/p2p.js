@@ -9,7 +9,17 @@ const KILL_TARGET = 10;
 const MAX_PLAYERS = 4;
 const PREFIX = 'tidebreak-lag1-';
 const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
-const PEER_OPTS = Object.assign({ debug: 0 }, (typeof window !== 'undefined' && window.TB_PEER) || {}); // TB_PEER: test override for a private broker
+// Ways for two browsers to find each other. STUN servers help them connect directly; when a network blocks that
+// (phone data, hotel and school Wi-Fi), the TURN relay carries the game traffic instead. PeerJS's free relay is
+// offered over UDP and, for networks that block UDP, over TCP too. A stronger relay of your own (for example
+// Cloudflare or Metered, both need a free account) goes in EXTRA_RELAYS as { urls, username, credential }.
+const EXTRA_RELAYS = [];
+const ICE_SERVERS = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478', 'turn:eu-0.turn.peerjs.com:3478?transport=tcp', 'turn:us-0.turn.peerjs.com:3478?transport=tcp'], username: 'peerjs', credential: 'peerjsp' },
+  ...EXTRA_RELAYS
+];
+const PEER_OPTS = Object.assign({ debug: 0, config: { iceServers: ICE_SERVERS, sdpSemantics: 'unified-plan' } }, (typeof window !== 'undefined' && window.TB_PEER) || {}); // TB_PEER: test override for a private broker
 
 export const normCode = v => String(v || '').toUpperCase().replace(/^.*#/, '').replace(/[^A-Z0-9]/g, '').slice(0, 8);
 const newCode = () => Array.from({ length: 5 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join('');
@@ -93,14 +103,15 @@ export function host(onEvent) {
   });
 }
 
-// Join: reach the host's browser with the code.
-export function join(code) {
-  code = normCode(code);
+// Join: reach the host's browser with the code. A join that times out is tried again (up to 3 times),
+// because the first attempt on a slow or strict network often fails while the relay route is still being found.
+// A wrong code ('peer-unavailable') is not retried.
+function joinOnce(code, waitMs) {
   return new Promise((resolve, reject) => {
     const peer = new Peer(PEER_OPTS);
     let settled = false;
     const fail = e => { if (settled) return; settled = true; clearTimeout(to); try { peer.destroy(); } catch (_) { } reject(e); };
-    const to = setTimeout(() => fail(Object.assign(new Error('timeout'), { type: 'timeout' })), 20000);
+    const to = setTimeout(() => fail(Object.assign(new Error('timeout'), { type: 'timeout' })), waitMs);
     peer.on('error', err => fail(err));
     peer.on('open', () => {
       const dc = peer.connect(PREFIX + code, { reliable: true, serialization: 'raw' });
@@ -108,6 +119,24 @@ export function join(code) {
       dc.on('error', err => fail(err));
     });
   });
+}
+export async function join(code, onTry) {
+  code = normCode(code);
+  let last;
+  for (let i = 0; i < 3; i++) {
+    if (i && onTry) onTry(i + 1, 3);
+    try { return await joinOnce(code, 20000 + i * 5000); }
+    catch (e) { last = e; if (e && (e.type === 'peer-unavailable' || e.type === 'browser-incompatible')) break; }
+  }
+  throw last;
+}
+// Rejoin the same match after the link dropped: drop the old connection and join again with the same code.
+export function rejoin() {
+  if (!mode || mode.kind !== 'join') return Promise.reject(Object.assign(new Error('not joined'), { type: 'not-joined' }));
+  const code = mode.code;
+  try { mode.peer.destroy(); } catch (e) { }
+  mode = null;
+  return joinOnce(code, 15000).catch(e => { mode = mode || { kind: 'join', code, dc: { open: false, on() { } }, peer: { destroy() { } } }; throw e; });
 }
 
 // Called by game.js connect(): returns a WebSocket-like object, or null if not set up.
